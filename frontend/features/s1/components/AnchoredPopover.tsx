@@ -58,9 +58,11 @@ export function AnchoredPopover({
   useEffect(() => {
     box.current?.querySelector<HTMLElement>(focusSelector)?.focus();
     const onDown = (e: PointerEvent) => {
-      // A menu a field inside the popover opened is drawn outside it: choosing there keeps the popover open.
+      // A menu a field inside the popover opened (a Dropdown's list) is drawn outside it: choosing there keeps the popover open.
       if ((e.target as Element).closest?.('[role="listbox"]')) return;
-      if (!box.current?.contains(e.target as Node) && !anchor.contains(e.target as Node)) close.current();
+      // The page itself stands in when there is no button: every press outside the window closes it then.
+      const onAnchor = anchor !== document.body && anchor.contains(e.target as Node);
+      if (!box.current?.contains(e.target as Node) && !onAnchor) close.current();
     };
     document.addEventListener("pointerdown", onDown);
     return () => {

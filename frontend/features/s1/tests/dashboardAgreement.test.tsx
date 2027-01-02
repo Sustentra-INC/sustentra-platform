@@ -111,7 +111,7 @@ describe("the Dashboard's figures are the pages' own", () => {
     for (const tab of ["Supporting documents", "Methodology review", "Verification"]) {
       fireEvent.click(await screen.findByRole("tab", { name: new RegExp(`^${tab}`) }, SOON));
       await waitFor(() => expect(page.container.querySelector(".s1-cr-checkfilter__n")).not.toBeNull(), SOON);
-      rows[tab] = ["awaiting client", "awaiting your review", "closed"].map(chip);
+      rows[tab] = ["Sent", "Response received", "Closed"].map(chip); // the page's filter for each Dashboard column
     }
     page.unmount();
 

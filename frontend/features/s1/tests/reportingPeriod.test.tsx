@@ -153,7 +153,7 @@ describe("an engagement with only one date set", () => {
         onOpenSource={vi.fn()}
       />
     );
-    fireEvent.click(screen.getByRole("button", { name: /^Send \d+ not yet sent/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Send \(\d+\)/ }));
     const panel = screen.getByRole("dialog", { name: "Send requests" });
     expect(within(panel).getByRole("textbox", { name: "Subject" })).toHaveValue(
       "Cascade Provisions Co.: emissions verification"

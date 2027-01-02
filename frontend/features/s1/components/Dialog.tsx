@@ -61,7 +61,8 @@ export function Dialog({
       box.current?.querySelector<HTMLElement>("input, select, textarea, button:not([disabled]):not(.s1-modal__close)")?.focus();
     }
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !locked.current) close.current();
+      // A list or date picker inside that takes Escape to close itself marks it: the window stays.
+      if (e.key === "Escape" && !e.defaultPrevented && !locked.current) close.current();
     };
     window.addEventListener("keydown", onKey);
     return () => {

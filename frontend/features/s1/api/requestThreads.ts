@@ -13,6 +13,20 @@ export interface ReplyFile {
   type: string;
   size: number;
   pageCount?: number | null;
+  /** Team thread only: the file was already saved or used to replace a document (it is placed once). */
+  placed?: PlacedFile;
+}
+
+export interface PlacedFile {
+  action: "saved" | "replaced";
+  documentId: string;
+  at: string;
+  by: string | null;
+  /** Where it was filed, as the thread's line said it. Empty on files placed before this was kept. */
+  folderPath: string[];
+  replacedName: string | null;
+  replacedDocumentId: string | null;
+  setAside: number;
 }
 
 export interface Reply {
@@ -32,6 +46,8 @@ export interface Reply {
   /** DA-2: the files the request was created with, its opening message: at most one, always first, never deleted,
    *  not counted in replyCount or fileCount, and its files can't be saved or used to replace a document. */
   opening?: boolean;
+  /** A response the client gave outside the portal, added by the team (`authorName` is who added it). */
+  clientResponse?: boolean;
 }
 
 export interface ThreadResponse {
@@ -48,9 +64,11 @@ export function getThread(engagementId: string, askId: string): Promise<ThreadRe
 
 /** Posts a reply: multipart (the browser sets the boundary), `body` and each file as a `files` part. The same
  *  `idempotencyKey` on a retry of the same submit returns the first reply. */
-export function postReply(engagementId: string, askId: string, body: string, files: File[], idempotencyKey: string): Promise<Reply> {
+export function postReply(engagementId: string, askId: string, body: string, files: File[], idempotencyKey: string, clientResponse = false): Promise<Reply> {
   const form = new FormData();
   form.append("body", body);
+  // An answer the client gave outside the portal, added by the team: nobody is emailed.
+  if (clientResponse) form.append("clientResponse", "true");
   for (const f of files) form.append("files", f, f.name);
   return api<Reply>(`${one(engagementId, askId)}/replies`, { method: "POST", body: form, headers: { "Idempotency-Key": idempotencyKey } });
 }

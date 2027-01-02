@@ -79,7 +79,7 @@ export function buildTree(facilityId: string | null): EvidenceTree {
       row.valuesToAccept = Math.max(0, row.values - row.accepted);
       const from = demoFromRequests().get(record.documentId);
       row.fromRequest = from
-        ? { by: from.by, at: from.at, action: from.action, askId: from.askId, replyId: from.replyId, fileId: from.fileId, replacedDocumentId: from.replacedDocumentId }
+        ? { by: from.by, at: from.at, action: from.action, askId: from.askId, replyId: from.replyId, fileId: from.fileId, replacedDocumentId: from.replacedDocumentId, listedUntilOpened: from.listedUntilOpened }
         : null;
       if (facilityId && row.facility_id !== facilityId) continue;
       rows.set(slot.target, [...(rows.get(slot.target) ?? []), { row, record }]);

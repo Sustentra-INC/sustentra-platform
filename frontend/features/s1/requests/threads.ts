@@ -22,6 +22,8 @@ export interface ThreadFile {
   replyId?: string;
   /** The server's page count (a PDF's pages; an image is one), when it knows it. */
   pageCount?: number | null;
+  /** What the server says became of it: saved or used to replace a document. */
+  placed?: FileAction;
 }
 
 export interface ThreadAuthor {
@@ -42,6 +44,8 @@ export interface ThreadMessage {
   files: ThreadFile[];
   /** A line the app adds when a file is saved or replaced (W-07): small and muted, not a reply. */
   system?: boolean;
+  /** A response the client gave outside the portal, added by the team member named as its author. */
+  clientResponse?: boolean;
   /** A deleted reply: shown as a tombstone. */
   deleted?: boolean;
   /** Written by the signed-in person: they can delete it. */

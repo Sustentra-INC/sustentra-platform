@@ -50,7 +50,7 @@ import { SignOffControl } from "./SignOff";
 import { AiFacilityNote } from "./AiFacilityNote";
 import { ContainerStateSurface } from "./ContainerStateSurface";
 import { Dialog } from "./Dialog";
-import { ArrivalAction, ArrivalMeta, NewDot, SupersededMeta, valuesText as arrivalValuesText } from "./RequestArrivals";
+import { ArrivalAction, ArrivalMeta, SupersededMeta, valuesText as arrivalValuesText } from "./RequestArrivals";
 
 /**
  * The Evidence page in backend mode: one tree, Scope > Category > fuel > calculation line, with the
@@ -114,6 +114,8 @@ export interface EvidenceTreeProps {
   onOpenExtraction: (documentId: string, lineKey?: string) => void;
   /** Opens the Add to requests window for a document. */
   onAddToRequest: (documentId: string) => void;
+  /** Documents from requests this user has opened: no red dot on their line. */
+  openedArrivals?: string[];
   onOpenSchedule: (lineKey: string) => void;
   /** Opens Methodology review, where the facts read from a summary document are and where it can be read. */
   onOpenMethodology?: () => void;
@@ -386,9 +388,6 @@ export function EvidenceTree(props: EvidenceTreeProps) {
     props.onFacilityChange(facility);
   }
 
-  /** The red dot: values still waiting on documents from requests under a node, as the server rolls them up. */
-  const dotOf = (pending: number | undefined) => (pending ?? 0) > 0;
-
   function placeLabel(key: string): string {
     if (isGeneralKey(key)) {
       const category = tree?.blocks.supporting.scopes.flatMap((s) => s.categories).find((c) => c.general?.key === key);
@@ -485,8 +484,9 @@ export function EvidenceTree(props: EvidenceTreeProps) {
       { label: "Move to…", disabled: !props.writesEnabled, action: () => setDialog({ kind: "move", doc, from, section }) },
     ]);
 
-    // A from-request document whose values still wait (the row's own fields: fromRequest, valuesToAccept).
-    const arrival = waitingFromRequest(doc) ? doc : null;
+    // A from-request document not opened yet, or with values waiting (the row's own fields: fromRequest, valuesToAccept).
+    const arrival = waitingFromRequest(doc, props.openedArrivals) ? doc : null;
+    const toAccept = arrival?.valuesToAccept ?? 0;
     const panel = props.docDetails?.panel(doc.document_id, id);
     // PRO-62: a summary document is accepted and signed off on its row (an older server sends no Accept).
     const signable = section === BLOCK_SUMMARY && doc.accepted_by_preparer !== undefined;
@@ -499,7 +499,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         <span className="s1-et-doc__main">
         {docName(doc.document_id, doc.file_name, open)}
         <span className="s1-et-doc__meta">
-          {arrival ? <ArrivalMeta from={arrival.fromRequest} /> : null}
+          {arrival ? <ArrivalMeta from={arrival.fromRequest} opened={props.openedArrivals?.includes(doc.document_id)} /> : null}
           {/* Under a facility's own line the facility is already named by the line. */}
           {facility && !(lineMap.get(section)?.facility_id && lineMap.get(section)?.facility_id === doc.facility_id) ? (
             <span className="s1-chip" title={facility}>{facility}</span>
@@ -553,7 +553,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
           ) : null}
           {doc.flags.includes("unknown_line") ? <span>Its line was deleted</span> : null}
           {signable && period ? <span>{period}</span> : null}
-          {props.docDetails?.meta(doc.document_id, id, { arrived: Boolean(arrival), excluded: false, placed: Boolean(doc.facility_id) })}
+          {props.docDetails?.meta(doc.document_id, id, { arrived: toAccept > 0, excluded: false, placed: Boolean(doc.facility_id) })}
         </span>
         </span>
         {signable ? (
@@ -561,8 +561,8 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         ) : (
           <span className="s1-et-doc__date">{period}</span>
         )}
-        {arrival ? (
-          <ArrivalAction waiting={arrival.valuesToAccept ?? 0} onReview={() => props.onOpenExtraction(doc.document_id)} />
+        {toAccept > 0 ? (
+          <ArrivalAction waiting={toAccept} onReview={() => props.onOpenExtraction(doc.document_id)} />
         ) : (
           <span className="s1-et-doc__vals">{docValues(doc, section)}</span>
         )}
@@ -658,7 +658,6 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         open={isOpen(id)}
         onToggle={toggle}
         title={line.label}
-        dot={dotOf(node.pendingFromRequests)}
         tag={line.created_by_user ? addedByText(line.created_by_name, line.created_at) : undefined}
         // Under a locked category the category's own row says it: no count, bar or % here.
         counts={locked ? undefined : node.counts}
@@ -709,7 +708,6 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         open={isOpen(id)}
         onToggle={toggle}
         title={l2.label}
-        dot={dotOf(l2.pendingFromRequests)}
         tag={l2.created_by_user ? createdByText(l2.created_by_name, l2.created_at) : undefined}
         counts={category.locked ? undefined : l2.counts}
         // A company-wide line has no row of its own, so its sign-off sits here (PRO-77).
@@ -758,7 +756,6 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         open={isOpen(id)}
         onToggle={toggle}
         title={category.label}
-        dot={dotOf(category.pendingFromRequests)}
         counts={category.counts}
         locked={category.locked}
       >
@@ -836,7 +833,6 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         onToggle={toggle}
         title={general.label}
         subtitle={general.feedsCalculation ? undefined : GENERAL_NO_CALCULATION}
-        dot={dotOf(general.pendingFromRequests)}
         counts={category.locked ? undefined : general.counts}
       >
         {docList(docs, general.key, general.supersededDocuments)}
@@ -943,7 +939,6 @@ export function EvidenceTree(props: EvidenceTreeProps) {
                 {tree.blocks.summary_counts.documents} {tree.blocks.summary_counts.documents === 1 ? "document" : "documents"}
               </span>
             ) : null}
-            {dotOf(tree.blocks.summary_pendingFromRequests) ? <NewDot /> : null}
           </span>
         ) : null}
         {!only && tab === "supporting" ? legend : null}
@@ -995,7 +990,6 @@ export function EvidenceTree(props: EvidenceTreeProps) {
           open={isOpen("b:summary")}
           onToggle={toggle}
           title="Summary documents and workbook"
-          dot={dotOf(tree.blocks.summary_pendingFromRequests)}
           tag="Company-level methodology and calculation documents"
           counts={tree.blocks.summary_counts}
           countOnly
@@ -1009,7 +1003,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
       {(only ? !noMatch(supporting.unassigned, uploaded, lineDocs(visibleScopes)) : tab === "supporting") ? (
         <>
         <section className="s1-et-supp" aria-label="Supporting evidence">
-          {/* The demo's card frame around the same rows. W-08's dots stay on the scopes. With a filter by documents both
+          {/* The demo's card frame around the same rows. No dots on the scope rows (sheet B83). With a filter by documents both
               blocks show together, so each keeps its title; on the tab alone the title would repeat the tab (PRO-170). */}
           {only ? (
             <div className="s1-et-supp__head">
@@ -1030,7 +1024,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
           {visibleScopes.filter((scope) => !noMatch(lineDocs([scope]))).map((scope) => {
             const id = `scope:${scope.scope}`;
             return (
-              <Fold key={id} id={id} depth={1} open={isOpen(id)} onToggle={toggle} title={scope.label} dot={dotOf(scope.pendingFromRequests)} counts={scope.counts}>
+              <Fold key={id} id={id} depth={1} open={isOpen(id)} onToggle={toggle} title={scope.label} counts={scope.counts}>
                 {scope.categories.map((c) => categoryNode(scope, c))}
               </Fold>
             );
@@ -1043,7 +1037,6 @@ export function EvidenceTree(props: EvidenceTreeProps) {
               onToggle={toggle}
               title="Unassigned supporting evidence"
               subtitle="Not yet on a calculation line"
-              dot={dotOf(supporting.unassigned_pendingFromRequests)}
               counts={supporting.unassigned_counts}
             >
               {supporting.unassigned.length ? docList(supporting.unassigned, SUPPORTING_UNASSIGNED, supporting.unassigned_superseded) : <p className="s1-et-none">Nothing here.</p>}
@@ -1056,7 +1049,6 @@ export function EvidenceTree(props: EvidenceTreeProps) {
               open={isOpen("b:client-uploads")}
               onToggle={toggle}
               title={uploads.label}
-              dot={dotOf(uploads.pendingFromRequests)}
               counts={uploads.counts}
             >
               {docList(uploaded, uploads.key, uploads.supersededDocuments)}
@@ -1075,7 +1067,6 @@ export function EvidenceTree(props: EvidenceTreeProps) {
           onToggle={toggle}
           title="Unassigned documents"
           subtitle="System could not identify these"
-          dot={dotOf(tree.blocks.unassigned_pendingFromRequests)}
           counts={tree.blocks.unassigned_counts}
           countOnly
           className="s1-et-node--uncard"
@@ -1427,7 +1418,6 @@ function Fold({
   title,
   subtitle,
   tag,
-  dot,
   counts,
   countOnly,
   locked,
@@ -1445,7 +1435,6 @@ function Fold({
   subtitle?: string;
   tag?: string;
   /** A from-request document under it still has values waiting (W-08). */
-  dot?: boolean;
   counts?: TreeCounts;
   /** Document count only: no bar, no percent (these documents have no values to accept). */
   countOnly?: boolean;
@@ -1469,7 +1458,6 @@ function Fold({
             {icon ? <span className="s1-et-icon" aria-hidden>{icon}</span> : null}
             <span className="s1-et-title">
               {title}
-              {dot ? <NewDot /> : null}
               {tag ? <span className="s1-chip">{tag}</span> : null}
               {subtitle ? <span className="s1-et-sub">{subtitle}</span> : null}
             </span>

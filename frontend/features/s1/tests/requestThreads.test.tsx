@@ -118,7 +118,6 @@ const type = (file: string, text: string) => fireEvent.change(within(thread(file
 describe("Requests: the open request", () => {
   it("opens in place with the request, the client's reply and its file, from the thread route", () => {
     setup();
-    expect(row("scan_0417.pdf")).toHaveTextContent("New reply with file");
     openThread("scan_0417.pdf");
     const items = within(thread("scan_0417.pdf")).getAllByRole("listitem");
     expect(items[0]).toHaveTextContent("M. Osei");
@@ -127,7 +126,7 @@ describe("Requests: the open request", () => {
     expect(within(items[1]).getByRole("button", { name: "Download modesto_electricity_aug_2025.pdf" })).toBeInTheDocument();
     // Only my own replies can be deleted.
     expect(within(items[1]).queryByRole("button", { name: "Delete" })).toBeNull();
-    expect(row("scan_0417.pdf").querySelector(".s1-req-state__label")).toHaveTextContent("Awaiting your review");
+    expect(row("scan_0417.pdf").querySelector(".s1-req-state__label")).toHaveTextContent("Response received");
   });
 
   it("sends a reply with a file through the route: the tree waits on the client, Replies counts it, and I can delete it", async () => {
@@ -140,15 +139,14 @@ describe("Requests: the open request", () => {
     expect(within(thread("scan_0417.pdf")).getByRole("button", { name: /Sending/ })).toBeDisabled();
     expect(posts[0]).toMatchObject({ askId: SCAN.id, body: "Thanks Dana. Could you send July too?", files: ["july_bill.pdf"] });
     expect(posts[0].key).toMatch(/.+/);
-    await waitFor(() => expect(row("scan_0417.pdf").querySelector(".s1-req-state__label")).toHaveTextContent("Awaiting client"), SOON);
-    expect(row("scan_0417.pdf").querySelector(".s1-reqtree-c-replies")).toHaveTextContent("3 · 2 files");
+    await waitFor(() => expect(row("scan_0417.pdf").querySelector(".s1-req-state__label")).toHaveTextContent("Sent"), SOON);
     expect(within(thread("scan_0417.pdf")).getByRole("textbox", { name: "Reply" })).toHaveValue("");
 
     const mine = within(thread("scan_0417.pdf")).getAllByRole("listitem")[2];
     fireEvent.click(within(mine).getByRole("button", { name: "Delete" }));
     fireEvent.click(within(within(mine).getByRole("group", { name: "Delete this reply?" })).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(thread("scan_0417.pdf")).toHaveTextContent("Reply deleted."), SOON);
-    await waitFor(() => expect(row("scan_0417.pdf").querySelector(".s1-req-state__label")).toHaveTextContent("Awaiting your review"), SOON);
+    await waitFor(() => expect(row("scan_0417.pdf").querySelector(".s1-req-state__label")).toHaveTextContent("Response received"), SOON);
   }, 15_000);
 
   it("keeps the text and the files when a reply is refused, and sends the same key again on a retry", async () => {
@@ -175,13 +173,20 @@ describe("Requests: the open request", () => {
     expect(keys[1]).toBe(keys[0]);
   });
 
+  it("names the people the request was sent to in the reply box, not the engagement's contact", () => {
+    const sentTo = [{ contactId: "c-sam", name: "Sam Okafor" }, { contactId: "c-lee", name: "Lee Park" }];
+    setup({ asks: seedAsks.map((a) => (a.id === SCAN.id ? { ...a, sentTo } : a)) });
+    openThread("scan_0417.pdf");
+    expect(within(thread("scan_0417.pdf")).getByRole("textbox", { name: "Reply" })).toHaveAttribute("placeholder", "Reply to Sam and Lee");
+  });
+
   it("has no internal-note checkbox or chip: the composer sends a reply, and a request not yet sent explains it can't take one", () => {
     setup();
     openThread("scan_0417.pdf");
     const t = thread("scan_0417.pdf");
     expect(within(t).queryByRole("checkbox", { name: "Internal note" })).toBeNull();
     expect(within(t).queryByRole("button", { name: "Add note" })).toBeNull();
-    expect(within(t).getByRole("textbox", { name: "Reply" })).toHaveAttribute("placeholder", "Reply to Dana");
+    expect(within(t).getByRole("textbox", { name: "Reply" })).toHaveAttribute("placeholder", "Reply to the client"); // sent with nobody recorded
     expect(t).not.toHaveTextContent("Internal note");
     openThread("kent_gas_sep_2025.pdf");
     const kent = thread("kent_gas_sep_2025.pdf");
@@ -227,7 +232,7 @@ describe("Requests: the open request", () => {
     expect(t.queryByRole("textbox", { name: "Reply" })).toBeNull();
     expect(t.queryByRole("button", { name: "Raise follow-up" })).toBeNull();
     const reopen = t.getByRole("button", { name: "Reopen" });
-    expect(reopen).toHaveAttribute("title", "Reopens the request and notifies the client.");
+    expect(reopen).toHaveAttribute("title", "Reopens the request.");
     fireEvent.click(reopen);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(onReopen).toHaveBeenCalledWith(SCAN.id);

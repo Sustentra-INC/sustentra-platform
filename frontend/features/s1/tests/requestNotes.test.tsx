@@ -138,7 +138,7 @@ describe("Notes on a request", () => {
     // The thread is unchanged: no note, no reply, the same status.
     expect(within(t).getAllByRole("listitem")).toHaveLength(messages);
     expect(t).not.toHaveTextContent("Second note.");
-    expect(row("scan_0417.pdf").querySelector(".s1-req-state__label")).toHaveTextContent("Awaiting your review");
+    expect(row("scan_0417.pdf").querySelector(".s1-req-state__label")).toHaveTextContent("Response received");
   });
 
   it("takes a note on a request not yet sent, too", async () => {

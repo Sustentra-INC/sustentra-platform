@@ -27,6 +27,7 @@ from backend.app.api.s1_access import s1_reader, s1_writer
 from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session
 from backend.app.services import engagement_service, request_service, workpaper_item_service
+from backend.app.services import request_notification_service as notifications
 from backend.app.services import request_reply_service as replies
 from backend.app.services import request_tree_service as rts
 from backend.app.services.audit_log import write_audit_event
@@ -134,9 +135,9 @@ async def get_request_tree(
         raise HTTPException(status_code=422, detail="invalid_tab")
     engagement = await _visible(db, engagement_id, user)
     rows = await workpaper_item_service.list_items(db, engagement["id"], KIND)
-    context = await _context(db, engagement, user) if tab == "documents" else None
+    context = await _context(db, engagement, user) if tab != "methodology" else None
     return rts.build_tree(tab, engagement.get("settings"), [r["payload"] for r in rows if isinstance(r["payload"], dict)],
-                          context, await replies.activity(db, engagement["id"]))
+                          context, await replies.activity(db, engagement["id"]), notifications.contact_names(engagement))
 
 
 # --- categories --------------------------------------------------------------------------------
@@ -209,8 +210,8 @@ async def delete_category(
     engagement: dict[str, Any] = Depends(require_open_engagement),
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> dict[str, Any]:
-    """Delete a user category and the ones under it. Their requests are never deleted: they go to the sub-tab's
-    Uncategorised (``movedTo``), and the answer says how many."""
+    """Delete a user category and the ones under it. Their requests are never deleted: they go to Unassigned supporting
+    evidence (Supporting documents) or the sub-tab's top (``movedTo``), and the answer says how many."""
 
     engagement = await _locked(db, engagement)
     stored = rts.stored_categories(engagement.get("settings"))
@@ -219,7 +220,7 @@ async def delete_category(
         remaining, entry, removed = rts.delete_category(stored, key)
     except rts.CategoryError as exc:
         raise _refuse(exc) from exc
-    target = rts.root_key(entry["tab"])
+    target = rts.ALIASES.get(rts.root_key(entry["tab"]), rts.root_key(entry["tab"]))
     rows = await workpaper_item_service.list_items(db, engagement["id"], KIND)
     affected = [r["item_key"] for r in rows if isinstance(r["payload"], dict) and r["payload"].get("category") in removed]
     moved = 0
@@ -234,8 +235,12 @@ async def delete_category(
         "key": key, "tab": entry["tab"], "label": entry["label"], "deleted_keys": removed,
         "moved_requests": moved, "moved_to": target})
     word = "request was" if moved == 1 else "requests were"
+    # The top of Methodology review and Verification has no group of its own: the sub-tab is named.
+    place = rts.UNASSIGNED_NODES.get(target) or {"methodology": "Methodology review",
+                                                 "verification": "Verification"}.get(entry["tab"], "")
     return {"deleted": removed, "movedRequests": moved, "movedTo": target,
-            "message": (f"{moved} {word} moved to Uncategorised." if moved else "No requests were in it.")}
+            "message": (f"{moved} {word} moved to {place}."
+                        if moved else "No requests were in it.")}
 
 
 # --- moving a request ----------------------------------------------------------------------------

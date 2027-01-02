@@ -434,3 +434,24 @@ def test_our_own_messages_and_uploads_are_never_the_clients(wired: FakeStore, mo
     shown = model.contents[1].replace("\\", "")
     assert shown.count('"replies_from_the_client":1') == 2 and '"replies_from_the_client":0' in shown and "replyCount" not in shown
     assert shown.count('"uploaded_by_the_client":true') == 1
+
+
+def test_a_client_response_the_team_entered_is_the_clients(wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    eid = scenario(wired)
+    raise_and_send(eid, "A1")
+    asyncio.run(_admin("INSERT INTO request_replies (org_id, engagement_id, ask_id, author_name, author_kind, body, "
+                       "client_response) SELECT org_id, id, 'A1', 'Robin Vale', 'team', 'Dana answered by phone.', true "
+                       "FROM engagements WHERE id = $1::uuid", eid))
+    got: list[Any] = []
+    real = ask_tools.records
+
+    async def records(ctx: Any) -> Any:
+        got.append(await real(ctx))
+        return got[-1]
+
+    monkeypatch.setattr(ask_tools, "records", records)
+    words = "Request 1 is Response received"  # the words list_requests gives for its status
+    said = {"answer": f"{words} [req:A1].", "facts": [stated(words, ("req:A1",), kind="state", state="replied")]}
+    use(monkeypatch, FakeModel(calls(("list_requests", {})), said, said))
+    assert ask_it(eid, "Has the client answered?").json()["status"] != "unverified"
+    assert got[0].asked["req:A1"][:2] == (1, 0) and "the client's last reply" in got[0].dates["req:A1"]

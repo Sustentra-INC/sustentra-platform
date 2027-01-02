@@ -2,7 +2,7 @@
 
 import type { DraftRequest } from "../api/assistantAsk";
 import { DocumentContentView, type DocumentContent } from "./DocumentContentView";
-import { IconActivity, IconArrowRight, IconChecklist, IconChevronDown, IconChevronRight, IconClose, IconCloudUpload, IconDownload, IconEvidence, IconGrip, IconLock, IconPlus, IconSearch, IconSend, IconSparkle, IconSwitch, IconTrash } from "./icons";
+import { IconActivity, IconChevronDown, IconChevronRight, IconClose, IconCloudUpload, IconDownload, IconEvidence, IconGrip, IconLock, IconPlus, IconSearch, IconSend, IconSparkle, IconSwitch, IconTrash } from "./icons";
 import {
   deleteReply,
   getPlacementSuggestions,
@@ -17,6 +17,7 @@ import {
   saveReplyFile,
   threadMessage,
   type FiledAnswer,
+  type PlacedFile,
   type PlacementSuggestions,
   type Reply,
   type ReplaceChoice,
@@ -24,7 +25,7 @@ import {
   type ThreadResponse,
 } from "../api/requestThreads";
 import { requestRead } from "../api/processingRuns";
-import { isCode as isTreeCode } from "../api/requestTree";
+import { isCode as isTreeCode, type TreeRequest } from "../api/requestTree";
 import {
   createRequestCategory,
   deleteRequestCategory,
@@ -44,7 +45,7 @@ import { NOT_IN_SCOPE_FOR_ENGAGEMENT } from "../utils/lockedCategories";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { sendLine, sendWarning as sendWarningOf, type SendOutcome } from "../requests/sendOutcome";
-import type { SendMessage } from "../api/requests";
+import type { SendMessage, SendOptions } from "../api/requests";
 import { andThen, NOT_SAVED_TITLE, problemText, settle, useStillOpen, type MaybePromise } from "../requests/maybePromise";
 import {
   askStatus,
@@ -63,7 +64,6 @@ import {
   attachProblem,
   EMPTY_THREAD,
   fileMeta,
-  replyCounts,
   type FileAction,
   type RequestThread,
   type RequestThreads,
@@ -72,7 +72,7 @@ import {
   type ThreadMessage,
 } from "../requests/threads";
 import { avatarTone, initials } from "../utils/personAvatar";
-import { messageWords, requestSubject, requestWords } from "../requests/requestText";
+import { messageWords, requestWords } from "../requests/requestText";
 import { whoActed } from "../requests/whoActed";
 import type { EngagementConfig } from "../types";
 import type { Ask, AskState, RequestType } from "../types/requests";
@@ -83,7 +83,6 @@ import { AnchoredPopover } from "./AnchoredPopover";
 import { ActionMenu, type ActionMenuEntry } from "./ActionMenu";
 import { AddToRequestsModal, type AddToRequestsTarget } from "./AddToRequestsModal";
 import { SHOW_COVERAGE } from "../constants/features";
-import { CountBadge } from "./CountBadge";
 import { CoveragePanel, type CoverageState } from "./CoveragePanel";
 import { Dialog } from "./Dialog";
 import { Dropdown } from "./Dropdown";
@@ -112,13 +111,10 @@ const STATUS_CHIP: Record<AskStatus, string> = {
   awaiting_client: "active",
   awaiting_review: "open",
   closed: "resolved",
+  withdrawn: "withdrawn",
 };
-const FILTERS: AskStatus[] = ["awaiting_client", "awaiting_review", "closed"];
-const FILTER_WORDS: Record<string, string> = {
-  awaiting_client: "awaiting client",
-  awaiting_review: "awaiting your review",
-  closed: "closed",
-};
+const FILTERS: AskStatus[] = ["not_yet_sent", "awaiting_client", "awaiting_review", "closed", "withdrawn"];
+const FILTER_DOT: Partial<Record<AskStatus, string>> = { awaiting_client: "progress", awaiting_review: "warning" };
 
 /** A reply's file the server saved into a folder or used to replace a document (requests.md, save / replace). */
 export interface ReplyFileFiled {
@@ -157,7 +153,7 @@ export function apiRequestTree(engagementId: string): RequestTreeApi {
 /** How the Requests screen reads and writes a request's thread (requests.md, "Threads and replies"). */
 export interface RequestThreadApi {
   load: (askId: string) => Promise<ThreadResponse>;
-  reply: (askId: string, body: string, files: File[], idempotencyKey: string) => Promise<Reply>;
+  reply: (askId: string, body: string, files: File[], idempotencyKey: string, clientResponse?: boolean) => Promise<Reply>;
   deleteReply: (askId: string, replyId: string) => Promise<Reply>;
   /** Where a reply's file is downloaded from (the contract's download route; the demo's own copy). Null: kept in this
    *  browser by its id (the demo). */
@@ -179,7 +175,7 @@ export interface RequestThreadApi {
 export function apiRequestThreads(engagementId: string): RequestThreadApi {
   return {
     load: (askId) => getThread(engagementId, askId),
-    reply: (askId, body, files, key) => postReply(engagementId, askId, body, files, key),
+    reply: (askId, body, files, key, clientResponse) => postReply(engagementId, askId, body, files, key, clientResponse),
     deleteReply: (askId, replyId) => deleteReply(engagementId, askId, replyId),
     fileUrl: (askId, replyId, fileId) => replyFileDownloadPath(engagementId, askId, replyId, fileId),
     preview: (askId, replyId, fileId) => getReplyFilePreview(engagementId, askId, replyId, fileId),
@@ -321,9 +317,11 @@ export function EvidenceRequests({
         onMoveRequest={(askId, category) => after(() => apiRef.current.move(askId, category))()}
         serverThread={(askId) => threadsRead[askId]}
         onOpenThread={(askId) => void readThread(askId).catch(() => undefined)}
-        onPostReply={(askId, body, files, key) =>
+        onPostReply={(askId, body, files, key, clientResponse) =>
           after(async () => {
-            const reply = await threadRef.current!.reply(askId, body, files, key);
+            const reply = await (clientResponse
+              ? threadRef.current!.reply(askId, body, files, key, true)
+              : threadRef.current!.reply(askId, body, files, key));
             await readThread(askId);
             return reply;
           })()
@@ -368,8 +366,6 @@ function RequestsView({
   engagement,
   asks,
   coverage,
-  valuesToReview = 0,
-  onReview,
   onReviewRule,
   requestTree,
   treeFailed = false,
@@ -403,9 +399,6 @@ function RequestsView({
   asks: Ask[];
   /** What can and cannot be checked (shown only while SHOW_COVERAGE is on). */
   coverage: CoverageState;
-  /** Values read but not yet accepted or corrected: the review banner's count, shown while there is one. */
-  valuesToReview?: number;
-  onReview?: () => void;
   /** Opens the first value waiting on one check (a card that awaits review offers Review, not Request). */
   onReviewRule?: (rule: CoverageRule) => void;
   /** The three sub-tabs' trees from the server (requests.md): every node, key, placement, status and count. */
@@ -425,7 +418,7 @@ function RequestsView({
   /** A thread was opened: it is read. */
   onOpenThread: (askId: string) => void;
   /** POST .../replies (multipart) with an Idempotency-Key, then the thread and the tree are read again. */
-  onPostReply: (askId: string, body: string, files: File[], idempotencyKey: string) => Promise<Reply>;
+  onPostReply: (askId: string, body: string, files: File[], idempotencyKey: string, clientResponse?: boolean) => Promise<Reply>;
   /** DELETE .../replies/{id}: my own reply only. */
   onDeleteReply: (askId: string, replyId: string) => Promise<Reply>;
   replyFileUrl: (askId: string, replyId: string, fileId: string) => string | null;
@@ -456,11 +449,11 @@ function RequestsView({
   /** A draft request Ask Sustentra made (B-8): it opens as a prefilled New request, to edit and add. */
   requestDraft?: DraftRequest | null;
   onRequestDraftOpened?: () => void;
-  onSend: (askIds: string[], lineNumbers: Record<string, number>, message?: SendMessage) => MaybePromise<number | SendOutcome>;
+  onSend: (askIds: string[], lineNumbers: Record<string, number>, message?: SendMessage, options?: SendOptions) => MaybePromise<number | SendOutcome>;
   onResolve: (askId: string, resolution: { link?: string | null; note?: string | null }) => MaybePromise<void>;
   onWithdraw: (askId: string, reason: string) => MaybePromise<void>;
   onEdit: (askId: string, whatIsNeeded: string) => MaybePromise<void>;
-  /** Reopens a resolved request (POST .../reopen). Team only: the screen is the team's, and the route 404s for a client. */
+  /** Reopens a closed or withdrawn request (POST .../reopen). Team only: the screen is the team's, and the route 404s for a client. */
   onReopen: (askId: string) => MaybePromise<void>;
   onOpenSource: (ask: Ask) => void;
   /** The server records who raised, sent, resolved or withdrew a request: the window does not ask,
@@ -480,7 +473,7 @@ function RequestsView({
     const kept = (local?.messages ?? []).filter((m) => m.system);
     if (!read) return local && { ...local, requestFiles: [], messages: kept };
     const raiser = (team: string | null) => (engagement.engagementTeam ?? []).find((m) => m.name === team);
-    const fileOf = (r: Reply) => (f: Reply["files"][number]): ThreadFile => ({ id: f.id, name: f.name, type: f.type, size: f.size, url: replyFileUrl(id, r.id, f.id), replyId: r.id, pageCount: f.pageCount ?? null });
+    const fileOf = (r: Reply) => (f: Reply["files"][number]): ThreadFile => ({ id: f.id, name: f.name, type: f.type, size: f.size, url: replyFileUrl(id, r.id, f.id), replyId: r.id, pageCount: f.pageCount ?? null, ...(f.placed ? { placed: placedAction(f.name, f.placed) } : {}) });
     // DA-2: the files the request was added with are its opening message, shown on the request itself.
     const opening = read.replies.find((r) => r.opening && !r.deleted);
     const fromServer: ThreadMessage[] = read.replies.filter((r) => !r.opening).map((r) => ({
@@ -496,6 +489,7 @@ function RequestsView({
       files: r.files.map(fileOf(r)),
       ...(r.authorKind === "system" ? { system: true } : {}),
       ...(r.deleted ? { deleted: true } : {}),
+      ...(r.clientResponse ? { clientResponse: true } : {}),
       ...(myUserId && r.authorUserId === myUserId && r.authorKind === "team" ? { mine: true } : {}),
     }));
     return {
@@ -514,6 +508,12 @@ function RequestsView({
   const [preview, setPreview] = useState<{ askId: string; fileId: string } | null>(null);
   const [filePop, setFilePop] = useState<{ askId: string; fileId: string; kind: "save" | "replace"; anchor: HTMLElement } | null>(null);
   const [filePending, setFilePending] = useState<string | null>(null);
+  // Why Save to or Replace was refused, said inside the window that asked; another window (or none) doesn't show it.
+  const [popProblem, setPopProblem] = useState<{ pop: object; message: string } | null>(null);
+  const openPop = useRef(filePop);
+  useEffect(() => {
+    openPop.current = filePop;
+  }, [filePop]);
   // The folder last opened or closed in the tree: New request's default category.
   const [lastFolder, setLastFolder] = useState<string | null>(null);
   const newRequestButton = useRef<HTMLButtonElement>(null);
@@ -533,12 +533,11 @@ function RequestsView({
 
   const [tab, setTab] = useState<RequestTab>("documents");
   const [filter, setFilter] = useState<AskStatus | null>(null);
-  const [search, setSearch] = useState("");
   /** Folders opened or closed by hand; the rest follow their default. */
   const [openOverride, setOpenOverride] = useState<Record<string, boolean>>({});
   const [expanded, setExpanded] = useState<string[]>([]);
   // The send window, as one opening of it: a new object each time it opens.
-  const [sendWindow, setSendWindow] = useState<{ ids: string[] } | null>(null);
+  const [sendWindow, setSendWindow] = useState<{ ids: string[]; seen?: string } | null>(null);
   // The server's warning about the last send (contacts it could not reach), shown as sent.
   const [sendWarning, setSendWarning] = useState<string | null>(null);
   const [withdrawFor, setWithdrawFor] = useState<string | null>(null);
@@ -635,6 +634,7 @@ function RequestsView({
         onOpenThread(ask.id);
       },
       (error) => {
+        setOpenThread(ask.id); // the reason shows under the request, also when Reopen was picked from its menu
         onOpenThread(ask.id);
         if ((error as { status?: unknown } | null)?.status === 409 && ALREADY_OPEN.test(problemText(error))) {
           settled();
@@ -664,11 +664,13 @@ function RequestsView({
   /** A request's pill, from the server's status. */
   const statusOf = (a: Ask): AskStatus => {
     const close = closing[a.id];
-    if (close === "pending" || (close === "settled" && (a.state === "resolved" || a.state === "withdrawn"))) return "closed";
+    if (close === "pending" || (close === "settled" && a.state === "resolved")) return "closed";
     const row = serverRow(a);
-    // Reopened: Awaiting client until the tree, read again, has the request open (then the server's status shows).
+    // Reopened: Sent (a never-sent one: Draft) until the tree, read again, has the request open (then the server's status shows).
     const reopen = reopening[a.id];
-    if (reopen === "pending" || (reopen === "settled" && a.state === "requested" && (!row || row.status === "closed"))) return "awaiting_client";
+    const stale = !row || row.status === "closed" || row.status === "withdrawn";
+    if (reopen === "pending" || (reopen === "settled" && a.state !== "resolved" && a.state !== "withdrawn" && stale))
+      return a.history.some((h) => h.kind === "sent") ? "awaiting_client" : "not_yet_sent";
     return row ? STATUS_FROM_SERVER[row.status] : askStatus(a);
   };
 
@@ -677,18 +679,9 @@ function RequestsView({
   // The tree read failed and this sub-tab has none: the requests the page holds that no tree has placed.
   const heldOnly = treeFailed && !requestTree.loaded.has(tab);
   const inTab = heldOnly ? asks.filter((a) => !placement.has(a.id)) : listed.filter((a) => tabOf(a) === tab);
-  const q = search.trim().toLowerCase();
   const fileOf = (a: Ask) => serverRow(a)?.fileName ?? (a.source.documentId ? a.source.itemLabel : null);
-  const matches = (a: Ask) =>
-    !q ||
-    a.whatIsNeeded.toLowerCase().includes(q) ||
-    a.source.itemLabel.toLowerCase().includes(q) ||
-    (fileOf(a) ?? "").toLowerCase().includes(q) ||
-    [...(threadOf(a.id)?.requestFiles ?? []), ...(threadOf(a.id)?.messages ?? []).flatMap((m) => m.files)].some((f) =>
-      f.name.toLowerCase().includes(q)
-    );
-  const visible = inTab.filter((a) => (filter ? statusOf(a) === filter : true) && matches(a));
-  const narrowed = filter !== null || q !== "";
+  const visible = filter ? inTab.filter((a) => statusOf(a) === filter) : inTab;
+  const narrowed = filter !== null;
 
   const sortAsks = (list: Ask[]) => [...list].sort((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state] || a.raisedAt.localeCompare(b.raisedAt));
   const inFolder = (list: Ask[]) => {
@@ -705,6 +698,7 @@ function RequestsView({
 
   /** The filter chips' counts: the sub-tab's statusCounts from the server. */
   const tabStatusCount = (s: AskStatus) => requestTree.tabs[tab]?.statusCounts?.[SERVER_STATUS[s]] ?? inTab.filter((a) => statusOf(a) === s).length;
+  const allCount = requestTree.tabs[tab]?.statusCounts?.all ?? inTab.length;
   const notYetSent = sortAsks(inTab.filter((a) => a.state === "not_yet_sent"));
   // The ticked ones still waiting to go out, in the page's order.
   const pickedToSend = notYetSent.filter((a) => picked.includes(a.id));
@@ -748,41 +742,40 @@ function RequestsView({
     settle(() => onRenameCategory(key, name), () => flash(`Renamed to ${name}`), showTreeProblem);
   }
 
+  /** Ids to send; a single request already with the client is sent again. */
   const openSend = (ids: string[]) => {
     setSendProblem(null);
     setSendWarning(null);
-    setSendWindow({ ids });
+    // What the page shows as the request's latest activity now: sending again is refused if the client has replied since.
+    const only = ids.length === 1 ? asks.find((a) => a.id === ids[0]) : undefined;
+    setSendWindow({ ids, seen: (only && serverRow(only)?.lastActivityAt) || undefined });
   };
 
   /* ------------------------------------------------------------------ rows */
 
   function groupRows(n: GroupNode, depth: number): ReactNode[] {
+    // The sub-tab's top level: its requests with no group row over them.
+    if (n.kind === "root") return sortAsks(visibleByFolder.get(n.key) ?? []).flatMap((ask) => requestRows(ask, depth));
     const shownHere = subtree(n, visibleByFolder).length;
     if (narrowed && shownHere === 0) return [];
     if (n.kind === "heading") {
       return [
         <tr key={n.key} className="s1-reqtree-heading">
           <td />
-          <td colSpan={5}>
+          <td colSpan={6}>
             <span className="s1-reqtree-label" style={{ "--reqtree-depth": depth } as React.CSSProperties}>
               {n.label}
             </span>
           </td>
         </tr>,
+        // Requests filed on the heading itself (a Methodology section) come first.
+        ...sortAsks(visibleByFolder.get(n.key) ?? []).flatMap((ask) => requestRows(ask, depth + 1)),
         ...n.children.flatMap((c) => groupRows(c, depth)),
       ];
     }
     const open = isOpen(n);
     // A user category is the only kind that can be renamed or deleted; the built-in folders mirror the other screens.
     const user = n.kind === "user" ? n : null;
-    // The server's counts, for the node and everything under it. A category not in scope shows none.
-    const countText = n.locked
-      ? null
-      : n.kind === "user"
-        ? `${n.openCount ?? 0} open · ${n.closedCount ?? 0} closed`
-        : n.kind === "fuel" || n.kind === "line" || n.kind === "general"
-          ? null
-          : `${n.openCount ?? 0} open`;
     const menu: ActionMenuEntry[] = [
       ...(user ? [{ label: "Rename", action: () => setRenameFor(n.key) }] : []),
       ...(canHoldCategories(n) && !n.locked && (n.kind !== "user" || (n.depth ?? 1) < 2)
@@ -818,7 +811,7 @@ function RequestsView({
         }}
       >
         <td />
-        <td colSpan={4}>
+        <td colSpan={5}>
           <span className="s1-reqtree-label" style={{ "--reqtree-depth": depth } as React.CSSProperties}>
             {renameFor === n.key && user ? (
               <RenameField
@@ -844,7 +837,6 @@ function RequestsView({
                     <IconLock size={14} aria-hidden /> {NOT_IN_SCOPE_FOR_ENGAGEMENT}
                   </span>
                 ) : null}
-                {countText ? <span className="s1-muted s1-reqtree-count">· {countText}</span> : null}
               </>
             )}
           </span>
@@ -852,6 +844,7 @@ function RequestsView({
         <td className="s1-reqtree-actions">
           {menu.length ? (
             <ActionMenu
+              panelClassName="s1-req-menu"
               label={`Actions for ${n.label}`}
               entries={menu}
               isOpen={menuFor === n.key}
@@ -873,13 +866,8 @@ function RequestsView({
     const status = statusOf(ask);
     const file = fileOf(ask);
     const open = openThread === ask.id;
-    // Replies, files and "New reply with file" are the server's.
     const row = serverRow(ask);
-    // Claire's Replies count includes the request itself: the server's replyCount + 1 (a fresh request shows 1).
-    const counts = row ? { replies: row.replyCount + 1, files: row.fileCount } : replyCounts(thread);
-    const replies = `${counts.replies}${counts.files ? ` · ${counts.files} ${counts.files === 1 ? "file" : "files"}` : ""}`;
-    // "New reply with file": the server's hasNewClientFile; "New reply": the client wrote last.
-    const fresh = row ? (row.hasNewClientFile ? { files: true } : row.status === "awaiting_review" ? { files: false } : null) : null;
+    const ended = status === "closed" || status === "withdrawn";
     const toggleThread = () => {
       if (open) {
         setOpenThread(null);
@@ -895,7 +883,14 @@ function RequestsView({
             { label: "Edit what is needed", action: () => setEditFor(ask.id) },
           ]
         : []),
+      // Sending again, to the same contacts or others, updates Sent to.
+      ...(ask.state === "requested" && !ended
+        ? [{ label: "Send to client", action: () => openSend([ask.id]), icon: <IconSend size={16} /> }]
+        : []),
       { label: "Move to…", action: () => setMoveFor(ask) },
+      ...(ended && (ask.state === "resolved" || ask.state === "withdrawn")
+        ? [{ label: "Reopen", action: () => reopenRequest(ask) }]
+        : []),
       ...(ask.state === "not_yet_sent" || ask.state === "requested"
         ? [
             {
@@ -913,6 +908,8 @@ function RequestsView({
         separator: true,
       },
     ];
+    // What opens under a request starts where its title does.
+    const under = { "--reqtree-depth": depth } as React.CSSProperties;
     // The server's latest activity on the request.
     const last = row?.lastActivityAt ?? ask.raisedAt;
     // Who raised, sent, resolved or withdrew it: said once, with the date, in Last activity.
@@ -928,7 +925,7 @@ function RequestsView({
     const rows: ReactNode[] = [
       <tr
         key={ask.id}
-        className={`s1-req-row s1-req-row--${status === "closed" ? "resolved" : ask.state === "resolved" ? "requested" : ask.state}${dragging === ask.id ? " is-dragging" : ""}${open ? " is-open" : ""}`}
+        className={`s1-req-row s1-req-row--${status === "closed" ? "resolved" : status === "withdrawn" ? "withdrawn" : ask.state === "resolved" || ask.state === "withdrawn" ? "requested" : ask.state}${dragging === ask.id ? " is-dragging" : ""}${open ? " is-open" : ""}`}
         onClick={(e) => {
           // The row opens its thread; its buttons, links, fields and handle do their own thing.
           if ((e.target as HTMLElement).closest("button, a, input, textarea, [draggable], [role='menu']")) return;
@@ -996,47 +993,16 @@ function RequestsView({
                   {requestWords(ask.whatIsNeeded, [file, ask.source.itemLabel])}
                 </button>
               )}
-              {open ? (
-                <span className="s1-req-meta">
-                  {[breadcrumb(placement.get(ask.id) ?? "", index), ask.source.facilityName].filter(Boolean).join(" · ")}
-                </span>
-              ) : (
-              <span className="s1-req-meta">
-                {requestSubject(ask, file).map((part, i) => (
-                  <Fragment key={part}>
-                    {i ? " · " : null}
-                    {i === 0 && file ? (
-                      <button className="s1-doc-link s1-req-item" type="button" onClick={() => onOpenSource(ask)} title={file}>
-                        {file}
-                      </button>
-                    ) : (
-                      part
-                    )}
-                  </Fragment>
-                ))}
-                {ask.linkedFromAskId ? " · Follow-up" : ""}
-                {ask.state === "withdrawn" && !acted ? " · Withdrawn" : ""}
-                {fresh ? (
-                  <>
-                    {" · "}
-                    <span className="s1-reqtree-new">
-                      <span className="s1-cr-checkfilter__dot s1-cr-checkfilter__dot--progress" aria-hidden />
-                      {fresh.files ? "New reply with file" : "New reply"}
-                    </span>
-                  </>
-                ) : null}
-                <span className="s1-reqtree-inline">{` · Replies ${replies} · ${shortDate(last)} · ${actor}`}</span>
-              </span>
-              )}
             </div>
           </div>
         </td>
+        <td className="s1-reqtree-c-to">{status === "not_yet_sent" ? null : row?.sentTo?.join(", ")}</td>
         <td>
           {/* Only the chip here: who acted and when is said once, under Last activity. */}
           <StateCell ask={ask} status={status} serverRecordsActor={false} />
         </td>
-        <td className="s1-num s1-reqtree-c-replies">
-          <span>{replies}</span>
+        <td className="s1-num s1-reqtree-c-dates">
+          <DatesCell row={row} status={status} />
         </td>
         <td className="s1-reqtree-c-last">
           <span>{shortDate(last)}</span>
@@ -1044,6 +1010,7 @@ function RequestsView({
         </td>
         <td className="s1-reqtree-actions">
           <ActionMenu
+            panelClassName="s1-req-menu"
             label={`Actions for ${ask.source.itemLabel}`}
             entries={menu}
             isOpen={menuFor === ask.id}
@@ -1054,10 +1021,11 @@ function RequestsView({
     ];
     if (open) {
       rows.push(
-        <tr key={`${ask.id}-thread`} className="s1-reqthread-row">
-          <td colSpan={6}>
+        <tr key={`${ask.id}-thread`} className="s1-reqthread-row s1-reqtree-under" style={under}>
+          <td colSpan={7}>
             <RequestThreadPanel
               ask={ask}
+              sentToNames={row?.sentTo}
               thread={thread}
               status={status}
               engagement={engagement}
@@ -1071,7 +1039,7 @@ function RequestsView({
                   document.querySelector<HTMLButtonElement>(`[data-thread-for="${CSS.escape(ask.id)}"]`)?.focus()
                 );
               }}
-              onSend={(draft, key) => onPostReply(ask.id, draft.text, draft.files, key).then(() => undefined)}
+              onSend={(draft, key, clientResponse) => onPostReply(ask.id, draft.text, draft.files, key, clientResponse).then(() => undefined)}
               onDeleteReply={(replyId) => onDeleteReply(ask.id, replyId).then(() => undefined)}
               onClose={() => setResolveFor(ask.id)}
               onReopen={() => reopenRequest(ask)}
@@ -1083,8 +1051,8 @@ function RequestsView({
     }
     if (withdrawFor === ask.id) {
       rows.push(
-        <tr key={`${ask.id}-withdraw`} className="s1-req-subrow">
-          <td colSpan={6}>
+        <tr key={`${ask.id}-withdraw`} className="s1-req-subrow s1-reqtree-under" style={under}>
+          <td colSpan={7}>
             <WithdrawBox
               pending={pendingIds.includes(ask.id)}
               onCancel={() => setWithdrawFor(null)}
@@ -1105,8 +1073,8 @@ function RequestsView({
     }
     if (expanded.includes(ask.id)) {
       rows.push(
-        <tr key={`${ask.id}-history`} className="s1-history-row">
-          <td colSpan={6}>
+        <tr key={`${ask.id}-history`} className="s1-history-row s1-reqtree-under" style={under}>
+          <td colSpan={7}>
             <AskRecord ask={ask} />
           </td>
         </tr>
@@ -1141,6 +1109,8 @@ function RequestsView({
     const me = teamAuthor(engagement);
     setFilePending(file.id);
     setProblem(null);
+    setPopProblem(null);
+    const from = openPop.current;
     fileApi
       .file(ask.id, file.replyId, file.id, choice.kind === "save" ? choice : { kind: "replace", documentId: choice.documentId })
       .then(async (answer) => {
@@ -1172,7 +1142,9 @@ function RequestsView({
       })
       .catch((error: unknown) => {
         setFilePending(null);
-        setProblem(replyFileMessage(error));
+        // In the window while it is still open; the page's banner only once it has been closed.
+        if (from && openPop.current === from) setPopProblem({ pop: from, message: replyFileMessage(error) });
+        else setProblem(replyFileMessage(error));
         // Already placed elsewhere: the thread and the tree say where.
         if (isTreeCode(error, "already_placed")) fileApi.reread(ask.id);
       });
@@ -1187,7 +1159,7 @@ function RequestsView({
         actions={{
           placeable: !opening,
           selected: preview?.fileId === file.id,
-          done: thread?.fileActions?.[file.id] ?? null,
+          done: thread?.fileActions?.[file.id] ?? file.placed ?? null,
           busy: filePending === file.id,
           canFile: Boolean(fileApi && file.replyId),
           onPreview: () => setPreview({ askId: ask.id, fileId: file.id }),
@@ -1235,20 +1207,6 @@ function RequestsView({
         </div>
       </header>
 
-      {valuesToReview > 0 ? (
-        <div className="s1-cr-review">
-          <span className="s1-cr-review__icon" aria-hidden>
-            <IconChecklist size={19} />
-          </span>
-          <span className="s1-cr-review__text">
-            {valuesToReview} {valuesToReview === 1 ? "value" : "values"} waiting for review
-          </span>
-          <button className="s1-button" type="button" onClick={onReview}>
-            Review now <IconArrowRight size={14} aria-hidden />
-          </button>
-        </div>
-      ) : null}
-
       {problem ? (
         <div className="s1-system-banner" role="alert">
           <strong>{NOT_SAVED_TITLE}</strong>
@@ -1269,7 +1227,6 @@ function RequestsView({
           <div role="tablist" aria-label="Request areas" className="s1-ws-factabs s1-ws-factabs--page">
             {REQUEST_TABS.map((t) => {
               const on = t.tab === tab;
-              const n = requestTree.tabs[t.tab]?.openCount ?? 0;
               return (
                 <button
                   key={t.tab}
@@ -1284,7 +1241,6 @@ function RequestsView({
                   }}
                 >
                   {t.label}
-                  <CountBadge variant={on ? "indigo" : "neutral"}>{n} open</CountBadge>
                 </button>
               );
             })}
@@ -1292,7 +1248,7 @@ function RequestsView({
           <div className="s1-cr-sectionhead">
             <div className="s1-ws-factabs s1-ws-factabs--seg s1-cr-checkfilter" role="group" aria-label="Show requests">
               <button className={`s1-ws-factab${filter === null ? " is-on" : ""}`} type="button" aria-pressed={filter === null} onClick={() => setFilter(null)}>
-                All
+                All <span className="s1-cr-checkfilter__n">{allCount}</span>
               </button>
               {FILTERS.map((s) => (
                 <button
@@ -1302,17 +1258,12 @@ function RequestsView({
                   aria-pressed={filter === s}
                   onClick={() => setFilter((cur) => (cur === s ? null : s))}
                 >
-                  {s !== "closed" ? <span className={`s1-cr-checkfilter__dot s1-cr-checkfilter__dot--${s === "awaiting_client" ? "progress" : "warning"}`} aria-hidden /> : null}
-                  <span className="s1-cr-checkfilter__n">{tabStatusCount(s)}</span>
-                  {FILTER_WORDS[s]}
+                  {FILTER_DOT[s] ? <span className={`s1-cr-checkfilter__dot s1-cr-checkfilter__dot--${FILTER_DOT[s]}`} aria-hidden /> : null}
+                  {STATUS_LABEL[s]} <span className="s1-cr-checkfilter__n">{tabStatusCount(s)}</span>
                 </button>
               ))}
             </div>
             <div className="s1-cr-reqs__tools">
-              <label className="s1-search s1-cr-search">
-                <IconSearch size={15} aria-hidden />
-                <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search requests" aria-label="Search requests" />
-              </label>
               <button
                 className="s1-button s1-button--pri s1-cr-send"
                 type="button"
@@ -1320,7 +1271,7 @@ function RequestsView({
                 onClick={() => openSend((pickedToSend.length ? pickedToSend : notYetSent).map((a) => a.id))}
               >
                 <IconSend size={14} aria-hidden />
-                {pickedToSend.length ? `Send (${pickedToSend.length})` : `Send ${notYetSent.length} not yet sent`}
+                {`Send (${pickedToSend.length || notYetSent.length})`}
               </button>
             </div>
           </div>
@@ -1334,10 +1285,9 @@ function RequestsView({
                   <span className="s1-sr-only">Move</span>
                 </th>
                 <th>Request</th>
+                <th className="s1-reqtree-col--to">Sent to</th>
                 <th className="s1-reqtree-col--status">Status</th>
-                <th className="s1-reqtree-col--replies s1-reqtree-c-replies">
-                  <span>Replies</span>
-                </th>
+                <th className="s1-reqtree-col--dates">Dates</th>
                 <th className="s1-reqtree-col--last s1-reqtree-c-last">
                   <span>Last activity</span>
                 </th>
@@ -1352,7 +1302,7 @@ function RequestsView({
               ) : (
                 <tr>
                   <td />
-                  <td colSpan={5} className="s1-muted">
+                  <td colSpan={6} className="s1-muted">
                     No requests match.
                   </td>
                 </tr>
@@ -1394,7 +1344,8 @@ function RequestsView({
           <p className="s1-modal__note">
             {(() => {
               const n = (deleteFor.openCount ?? 0) + (deleteFor.closedCount ?? 0);
-              const root = roots[deleteFor.tab].find((r) => r.kind === "unassigned")?.label ?? "the sub-tab's top";
+              // The top of Methodology review and Verification has no group of its own: the sub-tab is named.
+              const root = deleteFor.tab === "documents" ? "Unassigned supporting evidence" : REQUEST_TABS.find((t) => t.tab === deleteFor.tab)!.label;
               return n
                 ? `${n === 1 ? "Its request moves" : `Its ${n} requests move`} to ${root}. Its sub-categories are deleted too.`
                 : "It has no requests. Its sub-categories are deleted too.";
@@ -1480,7 +1431,6 @@ function RequestsView({
                 for (let cur = node; cur; cur = cur.parent ? index.get(cur.parent) : undefined) above[cur.key] = true;
                 setTab(node?.tab ?? mine.tab);
                 setFilter(null);
-                setSearch("");
                 setOpenOverride((cur) => ({ ...cur, ...above }));
                 setOpenThread(id);
                 added.current = id;
@@ -1488,7 +1438,7 @@ function RequestsView({
               }
               if (!newRequestOpen(mine)) return;
               setNewRequest(null);
-              flash("Added to requests, not sent yet");
+              flash("Added to requests");
             });
           }}
         />
@@ -1507,7 +1457,7 @@ function RequestsView({
               // A window opened since is not this one: leave it, and say nothing of it.
               if (!requestRuleOpen(mine)) return;
               setRequestRule(null);
-              flash("Added to requests, not sent yet");
+              flash("Added to requests");
             });
           }}
         />
@@ -1516,19 +1466,32 @@ function RequestsView({
       {sendWindow ? (
         <SendPanel
           engagement={engagement}
-          asks={sendWindow.ids.map((id) => asks.find((a) => a.id === id)).filter((a): a is Ask => Boolean(a && a.state === "not_yet_sent"))}
+          asks={sendWindow.ids
+            .map((id) => asks.find((a) => a.id === id))
+            // One request already with the client can be sent again.
+            .filter((a): a is Ask => Boolean(a && (a.state === "not_yet_sent" || (a.state === "requested" && sendWindow.ids.length === 1))))}
           problem={sendProblem}
           pending={sending}
           onClose={() => {
             setSendProblem(null);
             setSendWindow(null);
           }}
-          onMarkSent={(orderedIds, lineNumbers, message) => {
+          onMarkSent={(orderedIds, lineNumbers, message, sentTo) => {
             const mine = sendWindow;
             setSendProblem(null);
             setSending(true);
+            const again = orderedIds.length === 1 && asks.find((a) => a.id === orderedIds[0])?.state === "requested";
+            const options: SendOptions = {
+              ...(sentTo ? { sentTo } : {}), // an empty list says nobody was ticked
+              ...(again ? { again, ...(mine.seen ? { seenActivityAt: mine.seen } : {}) } : {}),
+            };
             settle(
-              () => (message ? onSend(orderedIds, lineNumbers, message) : onSend(orderedIds, lineNumbers)),
+              () =>
+                Object.keys(options).length
+                  ? onSend(orderedIds, lineNumbers, message, options)
+                  : message
+                    ? onSend(orderedIds, lineNumbers, message)
+                    : onSend(orderedIds, lineNumbers),
               (sent) => {
                 setSending(false);
                 if (sendWindowOpen(mine)) setSendWindow(null);
@@ -1550,11 +1513,11 @@ function RequestsView({
           file={previewFile.file}
           from={`From ${previewFile.from} · ${longDate(previewFile.at)}`}
           status={(() => {
-            const done = previewFile.thread?.fileActions?.[previewFile.file.id];
+            const done = previewFile.thread?.fileActions?.[previewFile.file.id] ?? previewFile.file.placed;
             return done ? actionLine(done) : "Not saved to Supporting documents yet";
           })()}
           placeable={!previewFile.opening}
-          canFile={Boolean(fileApi && previewFile.file.replyId) && !previewFile.thread?.fileActions?.[previewFile.file.id]}
+          canFile={Boolean(fileApi && previewFile.file.replyId) && !(previewFile.thread?.fileActions?.[previewFile.file.id] ?? previewFile.file.placed)}
           load={fileApi && previewFile.file.replyId ? () => fileApi.preview(previewFile.ask.id, previewFile.file.replyId!, previewFile.file.id) : null}
           loadContent={fileApi?.content && previewFile.file.replyId ? () => fileApi.content!(previewFile.ask.id, previewFile.file.replyId!, previewFile.file.id) : null}
           busy={filePending === previewFile.file.id}
@@ -1584,6 +1547,8 @@ function RequestsView({
                   data={data}
                   pending={state}
                   busy={filePending === popFile.file.id}
+                  problem={popProblem?.pop === filePop ? popProblem.message : null}
+                  onPicked={() => setPopProblem(null)}
                   onCancel={() => setFilePop(null)}
                   onSave={(folderKey, newFolderLabel) => fileTo(popFile.ask, popFile.file, { kind: "save", folderKey, newFolderLabel })}
                 />
@@ -1593,6 +1558,8 @@ function RequestsView({
                   data={data}
                   pending={state}
                   busy={filePending === popFile.file.id}
+                  problem={popProblem?.pop === filePop ? popProblem.message : null}
+                  onPicked={() => setPopProblem(null)}
                   onCancel={() => setFilePop(null)}
                   onReplace={(doc) => fileTo(popFile.ask, popFile.file, { kind: "replace", documentId: doc.document_id, fileName: doc.file_name })}
                 />
@@ -2017,6 +1984,35 @@ function StateCell({ ask, status, serverRecordsActor }: { ask: Ask; status: AskS
   );
 }
 
+/** Calendar days from `iso` to today, in the reader's own time zone. */
+function daysSince(iso: string): number {
+  const day = (d: Date) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+  return Math.max(0, Math.round((day(new Date()) - day(new Date(iso))) / 86_400_000));
+}
+
+const calendarDate = (iso: string) => {
+  const d = new Date(iso);
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) });
+};
+
+/** The Dates column: when it was first sent, then how long it has been with the client or when it ended. A date the
+ *  record doesn't hold is left blank. */
+function DatesCell({ row, status }: { row: TreeRequest | undefined; status: AskStatus }) {
+  if (!row) return null;
+  let second: string | null = null;
+  if (status === "awaiting_client" && row.pendingSince) {
+    const days = daysSince(row.pendingSince);
+    second = `Pending ${days} ${days === 1 ? "day" : "days"}`;
+  } else if (status === "closed" && row.closedOn) second = `Closed ${calendarDate(row.closedOn)}`;
+  else if (status === "withdrawn" && row.withdrawnOn) second = `Withdrawn ${calendarDate(row.withdrawnOn)}`;
+  return (
+    <>
+      {row.sentOn && status !== "not_yet_sent" ? <span className="s1-reqtree-date">Sent {calendarDate(row.sentOn)}</span> : null}
+      {second ? <span className="s1-reqtree-date">{second}</span> : null}
+    </>
+  );
+}
+
 /** "Close request" (one dialog for demo and live): what answered it (prefilled with the file saved or replaced from the
  *  thread) and a note, both optional, sent with the resolve. */
 function CloseRequestDialog({
@@ -2066,6 +2062,12 @@ function CloseRequestDialog({
   );
 }
 
+/** "Dana", "Dana and Sam", "Dana, Sam and Lee". */
+function firstNames(names: string[]): string {
+  const first = names.map((n) => n.split(" ")[0]);
+  return first.length < 2 ? (first[0] ?? "") : `${first.slice(0, -1).join(", ")} and ${first[first.length - 1]}`;
+}
+
 function WithdrawBox({
   pending,
   onCancel,
@@ -2081,7 +2083,7 @@ function WithdrawBox({
       <strong>Withdraw</strong>
       <label className="s1-setup-field">
         <span>Reason (required)</span>
-        <input className="s1-input" value={reason} onChange={(e) => setReason(e.target.value)} />
+        <input className="s1-input" value={reason} autoFocus onChange={(e) => setReason(e.target.value)} />
       </label>
       <div className="s1-modal__actions">
         <button className="s1-button" type="button" disabled={!reason.trim() || pending} onClick={() => onWithdraw(reason.trim())}>
@@ -2133,29 +2135,43 @@ function SendPanel({
   problem: string | null;
   pending: boolean;
   onClose: () => void;
-  onMarkSent: (orderedIds: string[], lineNumbers: Record<string, number>, message?: SendMessage) => void;
+  /** `sentTo`: who is checked in "To" when nothing is emailed from here. */
+  onMarkSent: (orderedIds: string[], lineNumbers: Record<string, number>, message?: SendMessage, sentTo?: string[]) => void;
   onCopied: () => void;
 }) {
   const year = engagement.reportingPeriod.start.slice(0, 4);
   // "2025 emissions", or just "emissions" while the reporting period has no start date.
   const emissions = year ? `${year} emissions` : "emissions";
-  const contactFirst = (engagement.clientContact?.name ?? "there").split(" ")[0];
   const verifierName =
     (engagement.engagementTeam ?? []).find((m) => m.login === engagement.signedInLogin)?.name ??
     engagement.signedInName ??
     "the verification team";
   const built = useMemo(() => buildLines(asks), [asks]);
   const [subject, setSubject] = useState(`${engagement.clientName}: ${emissions} verification`);
-  const [body, setBody] = useState(() =>
+  const message = (names: string[]) =>
     assembleMessage(
-      `Hi ${contactFirst},\n\nThanks for the materials so far. To finish verifying ${engagement.clientName}'s ${emissions}, could you help with the items below?`,
+      `Hi ${firstNames(names) || "there"},\n\nThanks for the materials so far. To finish verifying ${engagement.clientName}'s ${emissions}, could you help with the items below?`,
       `Send these whenever you can, and tell me if anything's unclear.\n\nBest,\n${verifierName}`,
       built
-    )
-  );
+    );
   // Only a contact the server knows (it has an id) can be written to.
   const contacts = (engagement.clientContacts ?? []).filter((c) => c.id);
-  const [chosen, setChosen] = useState<string[]>(() => (contacts[0]?.id ? [contacts[0].id] : []));
+  // Sending one request again: who it last went to. Otherwise the first Setup contact.
+  const [chosen, setChosen] = useState<string[]>(() => {
+    const last = asks.length === 1 ? (asks[0].sentTo ?? []).map((r) => r.contactId) : [];
+    if (last.length) return contacts.flatMap((c) => (c.id && last.includes(c.id) ? [c.id] : []));
+    return contacts[0]?.id ? [contacts[0].id] : [];
+  });
+  // The title and the greeting name who is ticked; without contacts in Setup, the one client contact it has.
+  const namesOf = (ids: string[]) =>
+    contacts.length ? contacts.filter((c) => ids.includes(c.id!)).map((c) => c.name) : engagement.clientContact?.name ? [engagement.clientContact.name] : [];
+  const [body, setBody] = useState(() => message(namesOf(chosen)));
+  const tick = (id: string) => {
+    const next = chosen.includes(id) ? chosen.filter((x) => x !== id) : [...chosen, id];
+    // A message somebody has edited is theirs: only the one we wrote follows the ticks.
+    if (body === message(namesOf(chosen))) setBody(message(namesOf(next)));
+    setChosen(next);
+  };
   // Mailed by hand: recording that must not email the client a second time.
   const [mailed, setMailed] = useState(false);
   const recordOnly = contacts.length === 0 || chosen.length === 0 || mailed;
@@ -2171,7 +2187,7 @@ function SendPanel({
       <aside className="s1-req-panel" role="dialog" aria-modal="true" aria-label="Send requests" onClick={(e) => e.stopPropagation()}>
         <div className="s1-req-panel__head">
           <strong>
-            Send {asks.length} {asks.length === 1 ? "request" : "requests"} to {engagement.clientContact?.name ?? "the client"}
+            Send {asks.length} {asks.length === 1 ? "request" : "requests"} to {namesOf(chosen).join(", ") || "the client"}
           </strong>
         </div>
         {contacts.length ? (
@@ -2183,7 +2199,7 @@ function SendPanel({
                   className="s1-checkbox"
                   type="checkbox"
                   checked={chosen.includes(c.id!)}
-                  onChange={() => setChosen((cur) => (cur.includes(c.id!) ? cur.filter((x) => x !== c.id) : [...cur, c.id!]))}
+                  onChange={() => tick(c.id!)}
                 />
                 <span>{c.name}</span>
                 <span className="s1-muted">{c.email}</span>
@@ -2236,7 +2252,8 @@ function SendPanel({
               onMarkSent(
                 orderedIds,
                 lineNumbers,
-                contacts.length && !recordOnly ? { subject, body, recipients: chosen.map((contactId) => ({ contactId })) } : undefined
+                contacts.length && !recordOnly ? { subject, body, recipients: chosen.map((contactId) => ({ contactId })) } : undefined,
+                recordOnly && contacts.length ? chosen : undefined
               )
             }
           >
@@ -2371,18 +2388,6 @@ function shortDate(iso: string): string {
   return d.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(d.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) });
 }
 
-/** A folder's path for the open request's sub-line, from its emission category down
- *  ("Purchased energy › Electricity"): the scope headings are left out. */
-function breadcrumb(key: string, index: Map<string, GroupNode>): string {
-  const parts: string[] = [];
-  let cur = index.get(key) ?? null;
-  while (cur) {
-    if (cur.kind !== "heading") parts.unshift(cur.label);
-    cur = cur.parent ? index.get(cur.parent) ?? null : null;
-  }
-  return parts.join(" › ");
-}
-
 /* ================================ the thread ================================ */
 
 /** The server's 409 when the request is open already (requests.md): a reopen that is done. */
@@ -2391,6 +2396,17 @@ const ALREADY_OPEN = /is already open\.$/;
 /** The record without one request's entry. */
 function without<T>(cur: Record<string, T>, id: string): Record<string, T> {
   return Object.fromEntries(Object.entries(cur).filter(([key]) => key !== id));
+}
+
+/** The messages of a request that was sent more than once, each as a message of whoever sent it. */
+function sendMessages(ask: Ask, raiser: ThreadAuthor): ThreadMessage[] {
+  return (ask.sends ?? []).flatMap((send, i) => {
+    const text = [send.subject, send.body].filter(Boolean).join("\n\n");
+    if (!text) return []; // recorded as sent: no message was written here
+    const name = ask.history.find((h) => h.kind === "sent" && h.at === send.sentAt)?.actorName;
+    const author = name && name !== raiser.name ? { name, initials: initials(name), role: raiser.role, title: "Verifier" } : raiser;
+    return [{ id: `${ask.id}-send-${i}`, author, at: send.sentAt, text, files: [] }];
+  });
 }
 
 /** The request's own entry, first in its thread. */
@@ -2423,8 +2439,11 @@ function RequestThreadPanel({
   onClose,
   onReopen,
   reopenProblem,
+  sentToNames,
 }: {
   ask: Ask;
+  /** The names the request's row shows under Sent to, where the server gave them. */
+  sentToNames?: string[];
   thread: RequestThread | undefined;
   status: AskStatus;
   engagement: EngagementConfig;
@@ -2435,7 +2454,7 @@ function RequestThreadPanel({
   /** A message's file row, with its actions. */
   renderFile: (message: ThreadMessage, file: ThreadFile) => ReactNode;
   onCollapse: () => void;
-  onSend: (draft: { text: string; files: File[] }, idempotencyKey: string) => Promise<void>;
+  onSend: (draft: { text: string; files: File[] }, idempotencyKey: string, clientResponse?: boolean) => Promise<void>;
   onDeleteReply: (replyId: string) => Promise<void>;
   onClose: () => void;
   onReopen: () => void;
@@ -2456,7 +2475,9 @@ function RequestThreadPanel({
     files: thread?.requestFiles ?? [],
   };
   const notSent = ask.state === "not_yet_sent";
-  const firstName = (engagement.clientContact?.name || "the client").split(" ")[0];
+  // Who the request last went to. A draft names the engagement's contact; one sent to nobody recorded names nobody.
+  const sentTo = firstNames(sentToNames?.length ? sentToNames : (ask.sentTo ?? []).map((c) => c.name));
+  const firstName = sentTo || (notSent && (engagement.clientContact?.name ?? "").split(" ")[0]) || "the client";
 
   return (
     <div
@@ -2483,12 +2504,14 @@ function RequestThreadPanel({
             </span>
           ) : null}
         </Message>
-        {(thread?.messages ?? []).map((m) => (
+        {[...(thread?.messages ?? []), ...sendMessages(ask, original.author)]
+          .sort((a, b) => a.at.localeCompare(b.at))
+          .map((m) => (
           <Message key={m.id} message={m} renderFile={renderFile} onDelete={m.mine && !m.deleted && !m.system ? () => onDeleteReply(m.id) : undefined} />
         ))}
       </ol>
-      {status === "closed" ? (
-        // A resolved request reopens where Close request was; a withdrawn one stays closed.
+      {status === "closed" || status === "withdrawn" ? (
+        // A resolved request reopens where Close request was (and from its ⋯ menu; a withdrawn one from the menu).
         <div className="s1-reqthread__closed">
           <span className="s1-muted">
             {ask.state === "withdrawn"
@@ -2498,7 +2521,7 @@ function RequestThreadPanel({
                 : "Closed"}
           </span>
           {ask.state === "resolved" ? (
-            <button className="s1-button" type="button" disabled={pending} title="Reopens the request and notifies the client." onClick={onReopen}>
+            <button className="s1-button" type="button" disabled={pending} title="Reopens the request." onClick={onReopen}>
               Reopen
             </button>
           ) : null}
@@ -2568,7 +2591,12 @@ function Message({
       <div className="s1-reqthread__body">
         <div className="s1-reqthread__who">
           <strong>{author.name}</strong>
-          {author.role === "client" ? (
+          {message.clientResponse ? (
+            <>
+              <span className="s1-chip">Client response</span>
+              <span className="s1-muted">{author.title}</span>
+            </>
+          ) : author.role === "client" ? (
             <>
               <span className="s1-chip">Client</span>
               {author.company ? <span className="s1-muted">{author.company}</span> : null}
@@ -2628,6 +2656,22 @@ function actionLine(action: FileAction): string {
     return `Replaced ${action.oldFile ?? "a document"}${aside}`;
   }
   return `Saved to ${action.path ?? "Supporting documents"}`;
+}
+
+/** The row's line for a file the server says is already saved or replaced. */
+function placedAction(fileName: string, p: PlacedFile): FileAction {
+  return {
+    kind: p.action,
+    filed: true,
+    documentId: p.documentId,
+    fileName,
+    path: p.folderPath.length ? p.folderPath.join(" › ") : undefined,
+    oldFile: p.replacedName ?? undefined,
+    oldDocumentId: p.replacedDocumentId ?? undefined,
+    setAside: p.setAside,
+    at: p.at,
+    by: p.by ?? "",
+  };
 }
 
 /** A file on a message: type, name, "PDF · 284 KB", then Preview, Download, Save to… and Replace…
@@ -2826,6 +2870,8 @@ function SaveChoices({
   data,
   pending,
   busy,
+  problem,
+  onPicked,
   onCancel,
   onSave,
 }: {
@@ -2833,6 +2879,9 @@ function SaveChoices({
   data: PlacementSuggestions | null;
   pending: SuggestState;
   busy: boolean;
+  /** Why the server refused the last try. */
+  problem: string | null;
+  onPicked: () => void;
   onCancel: () => void;
   onSave: (folderKey: string, newFolderLabel: string | null) => void;
 }) {
@@ -2848,6 +2897,7 @@ function SaveChoices({
   const canMakeFolder = chosen === NEW_FOLDER_PARENT;
   const label = canMakeFolder && newFolder !== null ? newFolder.trim() : "";
   const pick = (key: string) => {
+    onPicked();
     setPicked(key);
     if (key !== NEW_FOLDER_PARENT) setNewFolder(null);
   };
@@ -2888,16 +2938,27 @@ function SaveChoices({
       {canMakeFolder ? (
         <div className="s1-filepop__newfolder">
           {newFolder === null ? (
-            <button className="s1-button s1-button--compact" type="button" onClick={() => setNewFolder("")}>
+            <button className="s1-button s1-button--compact" type="button" onClick={() => {
+              onPicked();
+              setNewFolder("");
+            }}>
               <IconPlus size={14} aria-hidden /> New folder here
             </button>
           ) : (
             <label className="s1-filepop__newfolder">
               <span className="s1-field-label">New folder name</span>
-              <input className="s1-input" type="text" maxLength={80} autoFocus value={newFolder} onChange={(e) => setNewFolder(e.target.value)} />
+              <input className="s1-input" type="text" maxLength={80} autoFocus value={newFolder} onChange={(e) => {
+                onPicked();
+                setNewFolder(e.target.value);
+              }} />
             </label>
           )}
         </div>
+      ) : null}
+      {problem ? (
+        <p className="s1-system-banner" role="alert">
+          {problem}
+        </p>
       ) : null}
       <div className="s1-filepop__foot">
         <span className="s1-muted">Values in this file wait for acceptance on Supporting documents.</span>
@@ -2927,6 +2988,8 @@ function ReplaceChoices({
   data,
   pending,
   busy,
+  problem,
+  onPicked,
   onCancel,
   onReplace,
 }: {
@@ -2934,6 +2997,9 @@ function ReplaceChoices({
   data: PlacementSuggestions | null;
   pending: SuggestState;
   busy: boolean;
+  /** Why the server refused the last try. */
+  problem: string | null;
+  onPicked: () => void;
   onCancel: () => void;
   onReplace: (doc: ReplaceChoice) => void;
 }) {
@@ -2957,7 +3023,10 @@ function ReplaceChoices({
       <div className="s1-filepop__body" role="radiogroup" aria-label="Document">
         <SuggestNote state={pending} what="documents" />
         {suggestion ? (
-          <Suggestion on={chosen === suggestion.document_id} label="Suggested document" ai={Boolean(data?.ai_used)} reason={suggestion.reason} onPick={() => setPicked(suggestion.document_id)}>
+          <Suggestion on={chosen === suggestion.document_id} label="Suggested document" ai={Boolean(data?.ai_used)} reason={suggestion.reason} onPick={() => {
+            onPicked();
+            setPicked(suggestion.document_id);
+          }}>
             <span className="s1-filepop__doc">
               <span aria-hidden className={`s1-et-doc-tag s1-batch__tag--${fileExt(suggestion.file_name)}`}>{fileExt(suggestion.file_name).toUpperCase()}</span>
               <span className="s1-filepop__doc-text">
@@ -2980,7 +3049,10 @@ function ReplaceChoices({
             <span className="s1-filepop__label">Choose another document</span>
             <div className="s1-filepop__list">
               {others.slice(0, query ? undefined : 6).map((d) => (
-                <Choice key={d.document_id} on={chosen === d.document_id} onPick={() => setPicked(d.document_id)}>
+                <Choice key={d.document_id} on={chosen === d.document_id} onPick={() => {
+                  onPicked();
+                  setPicked(d.document_id);
+                }}>
                   <span className="s1-filepop__path">{docLine(d)}</span>
                 </Choice>
               ))}
@@ -3005,6 +3077,11 @@ function ReplaceChoices({
           </p>
         ) : null}
       </div>
+      {problem ? (
+        <p className="s1-system-banner" role="alert">
+          {problem}
+        </p>
+      ) : null}
       <div className="s1-filepop__foot">
         <span className="s1-filepop__buttons">
           <button className="s1-button s1-button--compact" type="button" onClick={onCancel}>
@@ -3234,8 +3311,8 @@ function Composer({
 }: {
   firstName: string;
   pending: boolean;
-  /** A reply goes to the server. */
-  onSend: (draft: { text: string; files: File[] }, idempotencyKey: string) => Promise<void>;
+  /** A reply goes to the server; `clientResponse`: the client's own answer, written down by the team. */
+  onSend: (draft: { text: string; files: File[] }, idempotencyKey: string, clientResponse?: boolean) => Promise<void>;
   onClose: () => void;
 }) {
   const [text, setText] = useState("");
@@ -3245,12 +3322,17 @@ function Composer({
   const key = useRef<string | null>(null);
   const attach = useAttach();
 
-  const send = () => {
+  // The same text sent as a reply and as a client response are two submits: each keeps its own key.
+  const keyFor = useRef(false);
+  const send = (clientResponse = false) => {
     if (sending || (!text.trim() && attach.files.length === 0)) return;
+    if (keyFor.current !== clientResponse) key.current = null;
+    keyFor.current = clientResponse;
     key.current ??= newIdempotencyKey();
     setSending(true);
     setProblem(null);
-    onSend({ text: text.trim(), files: attach.files }, key.current)
+    const draft = { text: text.trim(), files: attach.files };
+    (clientResponse ? onSend(draft, key.current, true) : onSend(draft, key.current))
       .then(() => {
         key.current = null;
         setText("");
@@ -3283,6 +3365,14 @@ function Composer({
           {attach.button}
         </div>
         <div className="s1-reqthread__bar-right">
+          <button
+            className="s1-button"
+            type="button"
+            disabled={sending || (!text.trim() && attach.files.length === 0)}
+            onClick={() => send(true)}
+          >
+            Add client response
+          </button>
           <button className="s1-button" type="button" disabled={pending} onClick={onClose}>
             Close request
           </button>
@@ -3290,7 +3380,7 @@ function Composer({
             className="s1-button s1-button--pri"
             type="button"
             disabled={sending || (!text.trim() && attach.files.length === 0)}
-            onClick={send}
+            onClick={() => send()}
           >
             <IconSend size={14} aria-hidden /> {sending ? "Sending…" : "Send reply"}
           </button>

@@ -418,9 +418,9 @@ def test_a_client_request_on_a_box_is_one_open_request_filed_on_the_boxs_node() 
     assert (first.status_code, second.status_code) == (201, 200)
     assert second.json()["id"] == first.json()["id"] == "ASK-METH-box:boundary" and len(asks(eid)) == 1
     assert methodology_tree(eid) == {"methodology:boundary": ["ASK-METH-box:boundary"]}
-    # a box that is not a group id goes to the node of its group: Scope 2 market-based files under Scope 2
+    # each box has its own node
     assert mark(eid, "box:scope2_market").status_code == 201 and mark(eid, "box:base_year").status_code == 201
-    assert methodology_tree(eid) == {"methodology:boundary": ["ASK-METH-box:boundary"], "methodology:scope2": ["ASK-METH-box:scope2_market"],
+    assert methodology_tree(eid) == {"methodology:boundary": ["ASK-METH-box:boundary"], "methodology:scope2_market": ["ASK-METH-box:scope2_market"],
                                      "methodology:base_year": ["ASK-METH-box:base_year"]}
     # it goes through the same send, resolve and reopen as any request, with the one-open-request lock
     sent = call("POST", f"{BASE}/{eid}/requests/send", "a_member", {"askIds": ["ASK-METH-box:boundary"]})

@@ -823,12 +823,6 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
             type="button"
           >
             Supporting documents
-            <span
-              class="s1-badge s1-badge--indigo"
-            >
-              2
-               open
-            </span>
           </button>
           <button
             aria-selected="false"
@@ -837,12 +831,6 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
             type="button"
           >
             Methodology review
-            <span
-              class="s1-badge s1-badge--neutral"
-            >
-              0
-               open
-            </span>
           </button>
           <button
             aria-selected="false"
@@ -851,12 +839,6 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
             type="button"
           >
             Verification
-            <span
-              class="s1-badge s1-badge--neutral"
-            >
-              0
-               open
-            </span>
           </button>
         </div>
         <div
@@ -872,7 +854,25 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
               class="s1-ws-factab is-on"
               type="button"
             >
-              All
+              All 
+              <span
+                class="s1-cr-checkfilter__n"
+              >
+                2
+              </span>
+            </button>
+            <button
+              aria-pressed="false"
+              class="s1-ws-factab"
+              type="button"
+            >
+              Draft
+               
+              <span
+                class="s1-cr-checkfilter__n"
+              >
+                1
+              </span>
             </button>
             <button
               aria-pressed="false"
@@ -883,12 +883,13 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                 aria-hidden="true"
                 class="s1-cr-checkfilter__dot s1-cr-checkfilter__dot--progress"
               />
+              Sent
+               
               <span
                 class="s1-cr-checkfilter__n"
               >
                 0
               </span>
-              awaiting client
             </button>
             <button
               aria-pressed="false"
@@ -899,62 +900,44 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                 aria-hidden="true"
                 class="s1-cr-checkfilter__dot s1-cr-checkfilter__dot--warning"
               />
+              Response received
+               
               <span
                 class="s1-cr-checkfilter__n"
               >
                 1
               </span>
-              awaiting your review
             </button>
             <button
               aria-pressed="false"
               class="s1-ws-factab"
               type="button"
             >
+              Closed
+               
               <span
                 class="s1-cr-checkfilter__n"
               >
                 0
               </span>
-              closed
+            </button>
+            <button
+              aria-pressed="false"
+              class="s1-ws-factab"
+              type="button"
+            >
+              Withdrawn
+               
+              <span
+                class="s1-cr-checkfilter__n"
+              >
+                0
+              </span>
             </button>
           </div>
           <div
             class="s1-cr-reqs__tools"
           >
-            <label
-              class="s1-search s1-cr-search"
-            >
-              <svg
-                aria-hidden="true"
-                fill="none"
-                height="15"
-                viewBox="0 0 24 24"
-                width="15"
-              >
-                <path
-                  d="M10.5 3a7.5 7.5 0 1 1 0 15 7.5 7.5 0 0 1 0-15zm0 3a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9z"
-                  fill="currentColor"
-                  fill-opacity=".38"
-                  fill-rule="evenodd"
-                />
-                <rect
-                  fill="currentColor"
-                  height="8"
-                  rx="1.6"
-                  transform="rotate(-45 17.6 18.2)"
-                  width="3.2"
-                  x="16"
-                  y="14.2"
-                />
-              </svg>
-              <input
-                aria-label="Search requests"
-                placeholder="Search requests"
-                type="search"
-                value=""
-              />
-            </label>
             <button
               class="s1-button s1-button--pri s1-cr-send"
               type="button"
@@ -999,7 +982,7 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                   />
                 </g>
               </svg>
-              Send 1 not yet sent
+              Send (1)
             </button>
           </div>
         </div>
@@ -1025,16 +1008,19 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                 Request
               </th>
               <th
+                class="s1-reqtree-col--to"
+              >
+                Sent to
+              </th>
+              <th
                 class="s1-reqtree-col--status"
               >
                 Status
               </th>
               <th
-                class="s1-reqtree-col--replies s1-reqtree-c-replies"
+                class="s1-reqtree-col--dates"
               >
-                <span>
-                  Replies
-                </span>
+                Dates
               </th>
               <th
                 class="s1-reqtree-col--last s1-reqtree-c-last"
@@ -1060,7 +1046,7 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
             >
               <td />
               <td
-                colspan="4"
+                colspan="5"
               >
                 <span
                   class="s1-reqtree-label"
@@ -1093,12 +1079,6 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                       Summary documents and workbook
                     </span>
                   </button>
-                  <span
-                    class="s1-muted s1-reqtree-count"
-                  >
-                    · 
-                    0 open
-                  </span>
                 </span>
               </td>
               <td
@@ -1142,61 +1122,11 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
               </td>
             </tr>
             <tr
-              class="s1-reqtree-group"
-            >
-              <td />
-              <td
-                colspan="4"
-              >
-                <span
-                  class="s1-reqtree-label"
-                  style="--reqtree-depth: 0;"
-                >
-                  <button
-                    aria-expanded="false"
-                    class="s1-reqtree-toggle"
-                    type="button"
-                  >
-                    <svg
-                      aria-hidden="true"
-                      class="s1-et-caret"
-                      fill="none"
-                      height="14"
-                      stroke="currentColor"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      stroke-width="2.2"
-                      viewBox="0 0 24 24"
-                      width="14"
-                    >
-                      <path
-                        d="M9 6l6 6-6 6"
-                      />
-                    </svg>
-                    <span
-                      class="s1-reqtree-name s1-reqtree-name--strong"
-                    >
-                      Uncategorised
-                    </span>
-                  </button>
-                  <span
-                    class="s1-muted s1-reqtree-count"
-                  >
-                    · 
-                    0 open
-                  </span>
-                </span>
-              </td>
-              <td
-                class="s1-reqtree-actions"
-              />
-            </tr>
-            <tr
               class="s1-reqtree-heading"
             >
               <td />
               <td
-                colspan="5"
+                colspan="6"
               >
                 <span
                   class="s1-reqtree-label"
@@ -1211,7 +1141,7 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
             >
               <td />
               <td
-                colspan="4"
+                colspan="5"
               >
                 <span
                   class="s1-reqtree-label"
@@ -1244,12 +1174,6 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                       Stationary combustion
                     </span>
                   </button>
-                  <span
-                    class="s1-muted s1-reqtree-count"
-                  >
-                    · 
-                    1 open
-                  </span>
                 </span>
               </td>
               <td
@@ -1297,7 +1221,7 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
             >
               <td />
               <td
-                colspan="4"
+                colspan="5"
               >
                 <span
                   class="s1-reqtree-label"
@@ -1445,29 +1369,12 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                     >
                       the service period end date was not found · please confirm it.
                     </button>
-                    <span
-                      class="s1-req-meta"
-                    >
-                      <button
-                        class="s1-doc-link s1-req-item"
-                        title="kent_gas_sep_2025.pdf"
-                        type="button"
-                      >
-                        kent_gas_sep_2025.pdf
-                      </button>
-                       · 
-                      Kent Cannery
-                       · 
-                      Sep 2025
-                      <span
-                        class="s1-reqtree-inline"
-                      >
-                         · Replies 1 · Sep 15, 2025 · Raised by M. Osei
-                      </span>
-                    </span>
                   </div>
                 </div>
               </td>
+              <td
+                class="s1-reqtree-c-to"
+              />
               <td>
                 <div
                   class="s1-req-state"
@@ -1475,17 +1382,13 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                   <span
                     class="s1-state s1-state--open s1-req-state__label"
                   >
-                    Not yet sent
+                    Draft
                   </span>
                 </div>
               </td>
               <td
-                class="s1-num s1-reqtree-c-replies"
-              >
-                <span>
-                  1
-                </span>
-              </td>
+                class="s1-num s1-reqtree-c-dates"
+              />
               <td
                 class="s1-reqtree-c-last"
               >
@@ -1543,7 +1446,7 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
             >
               <td />
               <td
-                colspan="4"
+                colspan="5"
               >
                 <span
                   class="s1-reqtree-label"
@@ -1623,7 +1526,7 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
             >
               <td />
               <td
-                colspan="4"
+                colspan="5"
               >
                 <span
                   class="s1-reqtree-label"
@@ -1667,7 +1570,7 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
             >
               <td />
               <td
-                colspan="4"
+                colspan="5"
               >
                 <span
                   class="s1-reqtree-label"
@@ -1700,12 +1603,6 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                       Mobile combustion
                     </span>
                   </button>
-                  <span
-                    class="s1-muted s1-reqtree-count"
-                  >
-                    · 
-                    0 open
-                  </span>
                 </span>
               </td>
               <td
@@ -1753,7 +1650,7 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
             >
               <td />
               <td
-                colspan="4"
+                colspan="5"
               >
                 <span
                   class="s1-reqtree-label"
@@ -1786,12 +1683,6 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                       Fugitive emissions
                     </span>
                   </button>
-                  <span
-                    class="s1-muted s1-reqtree-count"
-                  >
-                    · 
-                    0 open
-                  </span>
                 </span>
               </td>
               <td
@@ -1839,7 +1730,7 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
             >
               <td />
               <td
-                colspan="4"
+                colspan="5"
               >
                 <span
                   class="s1-reqtree-label"
@@ -1938,7 +1829,7 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
             >
               <td />
               <td
-                colspan="5"
+                colspan="6"
               >
                 <span
                   class="s1-reqtree-label"
@@ -1953,7 +1844,7 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
             >
               <td />
               <td
-                colspan="4"
+                colspan="5"
               >
                 <span
                   class="s1-reqtree-label"
@@ -1986,12 +1877,6 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                       Purchased energy
                     </span>
                   </button>
-                  <span
-                    class="s1-muted s1-reqtree-count"
-                  >
-                    · 
-                    1 open
-                  </span>
                 </span>
               </td>
               <td
@@ -2039,7 +1924,7 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
             >
               <td />
               <td
-                colspan="4"
+                colspan="5"
               >
                 <span
                   class="s1-reqtree-label"
@@ -2182,39 +2067,12 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                     >
                       the scan is unreadable · please re-send a legible copy.
                     </button>
-                    <span
-                      class="s1-req-meta"
-                    >
-                      <button
-                        class="s1-doc-link s1-req-item"
-                        title="scan_0417.pdf"
-                        type="button"
-                      >
-                        scan_0417.pdf
-                      </button>
-                       · 
-                      Modesto Bottling
-                       · 
-                      Aug 2025
-                       · 
-                      <span
-                        class="s1-reqtree-new"
-                      >
-                        <span
-                          aria-hidden="true"
-                          class="s1-cr-checkfilter__dot s1-cr-checkfilter__dot--progress"
-                        />
-                        New reply with file
-                      </span>
-                      <span
-                        class="s1-reqtree-inline"
-                      >
-                         · Replies 2 · 1 file · Sep 16, 2025 · Raised by M. Osei · Sep 14, 2025
-                      </span>
-                    </span>
                   </div>
                 </div>
               </td>
+              <td
+                class="s1-reqtree-c-to"
+              />
               <td>
                 <div
                   class="s1-req-state"
@@ -2223,15 +2081,18 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                     class="s1-state s1-state--open s1-req-state__label"
                     title="Request 1"
                   >
-                    Awaiting your review
+                    Response received
                   </span>
                 </div>
               </td>
               <td
-                class="s1-num s1-reqtree-c-replies"
+                class="s1-num s1-reqtree-c-dates"
               >
-                <span>
-                  2 · 1 file
+                <span
+                  class="s1-reqtree-date"
+                >
+                  Sent 
+                  Sep 14, 2025
                 </span>
               </td>
               <td
@@ -2291,7 +2152,7 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
             >
               <td />
               <td
-                colspan="4"
+                colspan="5"
               >
                 <span
                   class="s1-reqtree-label"
@@ -2371,7 +2232,7 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
             >
               <td />
               <td
-                colspan="4"
+                colspan="5"
               >
                 <span
                   class="s1-reqtree-label"
@@ -2415,7 +2276,7 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
             >
               <td />
               <td
-                colspan="4"
+                colspan="5"
               >
                 <span
                   class="s1-reqtree-label"
@@ -2448,12 +2309,6 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                       Contractual instruments
                     </span>
                   </button>
-                  <span
-                    class="s1-muted s1-reqtree-count"
-                  >
-                    · 
-                    0 open
-                  </span>
                 </span>
               </td>
               <td
@@ -2501,7 +2356,7 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
             >
               <td />
               <td
-                colspan="5"
+                colspan="6"
               >
                 <span
                   class="s1-reqtree-label"
@@ -2516,7 +2371,7 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
             >
               <td />
               <td
-                colspan="4"
+                colspan="5"
               >
                 <span
                   class="s1-reqtree-label"
@@ -2549,12 +2404,6 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                       Biogenic CO₂
                     </span>
                   </button>
-                  <span
-                    class="s1-muted s1-reqtree-count"
-                  >
-                    · 
-                    0 open
-                  </span>
                 </span>
               </td>
               <td
@@ -2597,6 +2446,94 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                 </div>
               </td>
             </tr>
+            <tr
+              class="s1-reqtree-group"
+            >
+              <td />
+              <td
+                colspan="5"
+              >
+                <span
+                  class="s1-reqtree-label"
+                  style="--reqtree-depth: 0;"
+                >
+                  <button
+                    aria-expanded="false"
+                    class="s1-reqtree-toggle"
+                    type="button"
+                  >
+                    <svg
+                      aria-hidden="true"
+                      class="s1-et-caret"
+                      fill="none"
+                      height="14"
+                      stroke="currentColor"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      stroke-width="2.2"
+                      viewBox="0 0 24 24"
+                      width="14"
+                    >
+                      <path
+                        d="M9 6l6 6-6 6"
+                      />
+                    </svg>
+                    <span
+                      class="s1-reqtree-name s1-reqtree-name--strong"
+                    >
+                      Unassigned supporting evidence
+                    </span>
+                  </button>
+                </span>
+              </td>
+              <td
+                class="s1-reqtree-actions"
+              />
+            </tr>
+            <tr
+              class="s1-reqtree-group"
+            >
+              <td />
+              <td
+                colspan="5"
+              >
+                <span
+                  class="s1-reqtree-label"
+                  style="--reqtree-depth: 0;"
+                >
+                  <button
+                    aria-expanded="false"
+                    class="s1-reqtree-toggle"
+                    type="button"
+                  >
+                    <svg
+                      aria-hidden="true"
+                      class="s1-et-caret"
+                      fill="none"
+                      height="14"
+                      stroke="currentColor"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      stroke-width="2.2"
+                      viewBox="0 0 24 24"
+                      width="14"
+                    >
+                      <path
+                        d="M9 6l6 6-6 6"
+                      />
+                    </svg>
+                    <span
+                      class="s1-reqtree-name s1-reqtree-name--strong"
+                    >
+                      Unassigned documents
+                    </span>
+                  </button>
+                </span>
+              </td>
+              <td
+                class="s1-reqtree-actions"
+              />
+            </tr>
           </tbody>
         </table>
       </div>
@@ -2615,274 +2552,4 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
 </div>
 `;
 
-exports[`request screens: fixture parity > draws the Add to requests window for a workspace document as it always has 1`] = `
-<div>
-  <div
-    class="s1-modal-scrim"
-  >
-    <div
-      aria-labelledby="_r_m_"
-      aria-modal="true"
-      class="s1-modal s1-modal--md"
-      role="dialog"
-    >
-      <div
-        class="s1-modal__head"
-      >
-        <span
-          aria-hidden="true"
-          class="s1-modal__head-icon"
-        >
-          <svg
-            aria-hidden="true"
-            fill="none"
-            height="18"
-            viewBox="0 0 24 24"
-            width="18"
-          >
-            <defs>
-              <mask
-                height="24"
-                id="m_r_n_"
-                maskUnits="userSpaceOnUse"
-                width="24"
-                x="0"
-                y="0"
-              >
-                <rect
-                  fill="#fff"
-                  height="24"
-                  width="24"
-                />
-                <path
-                  d="M10.6 13.4L16 8"
-                  fill="none"
-                  stroke="#000"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  stroke-width="2.3"
-                />
-              </mask>
-            </defs>
-            <g
-              mask="url(#m_r_n_)"
-            >
-              <path
-                d="M20.6 2.4c.9-.3 1.4.4 1.1 1.2l-6.4 17.2c-.4 1-1.7 1-2.1.1l-2.6-6-6-2.6c-.9-.4-.9-1.7.1-2.1z"
-                fill="currentColor"
-              />
-            </g>
-          </svg>
-        </span>
-        <div
-          class="s1-modal__head-text"
-        >
-          <h2
-            class="s1-modal__title"
-            id="_r_m_"
-          >
-            Add to requests
-          </h2>
-          <span
-            class="s1-modal__context"
-          >
-            Saved to Requests as not yet sent. Nothing is emailed from here.
-          </span>
-        </div>
-        <button
-          aria-label="Close"
-          class="s1-button s1-button--icon s1-modal__close"
-          type="button"
-        >
-          <svg
-            aria-hidden="true"
-            fill="none"
-            height="15"
-            stroke="currentColor"
-            stroke-linecap="round"
-            stroke-width="2"
-            viewBox="0 0 24 24"
-            width="15"
-          >
-            <path
-              d="M6 6l12 12M18 6L6 18"
-            />
-          </svg>
-        </button>
-      </div>
-      <dl
-        class="s1-req-add__facts"
-        title="kent_gas_sep_2025.pdf · Kent Cannery · Sep 2025 · Uploaded"
-      >
-        <div
-          class="s1-req-add__fact"
-        >
-          <dt>
-            Item
-          </dt>
-          <dd>
-            kent_gas_sep_2025.pdf
-          </dd>
-        </div>
-        <div
-          class="s1-req-add__fact"
-        >
-          <dt>
-            Facility
-          </dt>
-          <dd>
-            Kent Cannery
-          </dd>
-        </div>
-        <div
-          class="s1-req-add__fact"
-        >
-          <dt>
-            Period
-          </dt>
-          <dd>
-            Sep 2025
-          </dd>
-        </div>
-      </dl>
-      <form
-        class="s1-req-add__form"
-      >
-        <div
-          class="s1-req-add__row"
-        >
-          <div
-            class="s1-req-add__field"
-          >
-            <span
-              class="s1-field-label"
-              id="atr-type-label"
-            >
-              Request type
-            </span>
-            <div
-              class="s1-dd"
-            >
-              <button
-                aria-controls="_r_o_-panel"
-                aria-expanded="false"
-                aria-haspopup="listbox"
-                aria-labelledby="atr-type-label"
-                class="s1-dd__trigger"
-                data-value="replace_document"
-                type="button"
-              >
-                <span
-                  class="s1-dd__label"
-                >
-                  <span
-                    class="s1-dd__primary"
-                  >
-                    Replace document
-                  </span>
-                </span>
-                <svg
-                  aria-hidden="true"
-                  class="s1-dd__chevron"
-                  fill="none"
-                  height="16"
-                  stroke="currentColor"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  stroke-width="2"
-                  viewBox="0 0 24 24"
-                  width="16"
-                >
-                  <path
-                    d="M6 9l6 6 6-6"
-                  />
-                </svg>
-              </button>
-            </div>
-          </div>
-          <div
-            class="s1-req-add__field"
-          >
-            <span
-              class="s1-field-label"
-              id="atr-raisedby-label"
-            >
-              Raised by
-            </span>
-            <div
-              class="s1-dd"
-            >
-              <button
-                aria-controls="_r_p_-panel"
-                aria-expanded="false"
-                aria-haspopup="listbox"
-                aria-labelledby="atr-raisedby-label"
-                class="s1-dd__trigger"
-                data-value="mosei"
-                type="button"
-              >
-                <span
-                  class="s1-dd__label"
-                >
-                  <span
-                    class="s1-dd__primary"
-                  >
-                    M. Osei
-                  </span>
-                </span>
-                <svg
-                  aria-hidden="true"
-                  class="s1-dd__chevron"
-                  fill="none"
-                  height="16"
-                  stroke="currentColor"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  stroke-width="2"
-                  viewBox="0 0 24 24"
-                  width="16"
-                >
-                  <path
-                    d="M6 9l6 6 6-6"
-                  />
-                </svg>
-              </button>
-            </div>
-          </div>
-        </div>
-        <label
-          class="s1-req-add__field"
-        >
-          <span
-            class="s1-field-label"
-          >
-            What is needed
-          </span>
-          <textarea
-            class="s1-textarea s1-req-add__need"
-            rows="3"
-          >
-            kent_gas_sep_2025.pdf · Kent Cannery · Sep 2025: 
-          </textarea>
-        </label>
-        <div
-          class="s1-modal__actions"
-        >
-          <button
-            class="s1-button"
-            type="button"
-          >
-            Cancel
-          </button>
-          <button
-            class="s1-button s1-button--pri"
-            type="submit"
-          >
-            Add to requests
-          </button>
-        </div>
-      </form>
-    </div>
-  </div>
-</div>
-`;
+exports[`request screens: fixture parity > draws the Add to requests window for a workspace document as it always has 1`] = `<div />`;

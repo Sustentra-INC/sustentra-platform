@@ -161,7 +161,7 @@ async def download_file(
     user: CurrentUser = Depends(portal_user),
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> Response:
-    await _gate(db, engagement_id, ask_id, user)
+    await _gate(db, engagement_id, ask_id, reply_id, file_id, user)
     return await rr.download_file(engagement_id, ask_id, reply_id, file_id, request, user, db)
 
 
@@ -174,7 +174,7 @@ async def preview_file(
     user: CurrentUser = Depends(portal_user),
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> Response:
-    await _gate(db, engagement_id, ask_id, user)
+    await _gate(db, engagement_id, ask_id, reply_id, file_id, user)
     return await rr.preview_file(engagement_id, ask_id, reply_id, file_id, user, db)
 
 
@@ -188,7 +188,7 @@ async def page_image(
     user: CurrentUser = Depends(portal_user),
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> Response:
-    await _gate(db, engagement_id, ask_id, user)
+    await _gate(db, engagement_id, ask_id, reply_id, file_id, user)
     return await rr.page_image(engagement_id, ask_id, reply_id, file_id, n, user, db)
 
 
@@ -203,12 +203,15 @@ async def _refuse_macros(uploads: list[UploadFile], max_bytes: int) -> None:
             raise UploadRejected(415, "unsupported_type")
 
 
-async def _gate(db: AsyncSession, engagement_id: str, ask_id: str, user: CurrentUser) -> None:
-    """A file is served only through an engagement the client is on and a request that was sent."""
+async def _gate(db: AsyncSession, engagement_id: str, ask_id: str, reply_id: str, file_id: str,
+                user: CurrentUser) -> None:
+    """A file is served only through an engagement the client is on, a request that was sent, and a reply the client
+    sees."""
 
     engagement = await _engagement(db, engagement_id, user)
     try:
         await portal.sent_request_or_404(db, engagement, ask_id)
+        await portal.refuse_recorded_file(db, engagement, ask_id, reply_id, file_id)
     except PortalError as exc:
         raise portal.http_error(exc) from exc
 

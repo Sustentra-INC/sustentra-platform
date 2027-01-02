@@ -93,16 +93,16 @@ describe("requests: a request's status on one line", () => {
       />
     );
     const requested = seedAsks.find((a) => a.state === "requested")!;
-    const row = screen.getByRole("button", { name: requested.source.itemLabel }).closest("tr") as HTMLElement;
-    // The demo's seeded client reply is the last word: the server's status is awaiting your review.
-    expect(row.querySelector(".s1-req-state__label")?.textContent).toBe("Awaiting your review");
+    const row = screen.getByRole("button", { name: `Actions for ${requested.source.itemLabel}` }).closest("tr") as HTMLElement;
+    // The demo's seeded client reply is the last word: the server's status is response received.
+    expect(row.querySelector(".s1-req-state__label")?.textContent).toBe("Response received");
     expect(row.querySelector(".s1-req-state__label")).toHaveAttribute("title", `Request ${requested.requestNumber}`);
     // No loose buttons: moving, Withdraw and History live in the menu; closing is in the open thread.
     expect(within(row).queryByRole("button", { name: "Resolve" })).toBeNull();
     expect(within(row).queryByRole("button", { name: "Withdraw" })).toBeNull();
     fireEvent.click(within(row).getByRole("button", { name: `Actions for ${requested.source.itemLabel}` }));
     const menu = screen.getByRole("menu");
-    expect(within(menu).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Move to…", "Withdraw", "History"]);
+    expect(within(menu).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Send to client", "Move to…", "Withdraw", "History"]);
     fireEvent.click(within(menu).getByRole("menuitem", { name: "History" }));
     expect(screen.queryByRole("menu")).toBeNull();
   });

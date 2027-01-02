@@ -162,7 +162,7 @@ STATE_WORDS: tuple[tuple[str, str], ...] = (
                   r"|\brequested\b"),
     ("sent", r"\bsent\b|\b(?:went|gone)\s+(?:out\s+)?to\s+(?:the\s+)?client\b"),
     ("replied", r"\b(?:replied|responded)\b|\b(?:got|gotten|come|came)\s+back\s+to\s+us\b"
-                r"|\b(?:client|they)\s+(?:(?:has|have|had|already|now)\s+)*answered\b"),
+                r"|\b(?:client|they)\s+(?:(?:has|have|had|already|now)\s+)*answered\b|\bresponse\s+received\b"),  # the status
     ("resolved", r"\bresolved\b|\bclosed\b|\banswered\b"),
     ("open", r"\bopen\b|\boutstanding\b|\bunresolved\b"),
     ("covered", r"\bfull\s+set\b|\bno\s+gaps\b|\bfully\s+(?:backed|supported|evidenced)\b|\b(?:fully|completely|entirely)\s+covered\b|\bcovers?\s+(?:every|all)\b"),

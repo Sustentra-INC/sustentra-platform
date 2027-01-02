@@ -58,15 +58,41 @@ const node = (key: string, label: string, kind: TreeNode["kind"] = "system", ext
   key, label, kind, children: [], requests: [], openCount: 0, closedCount: 0, ...extra,
 });
 
-const ROOT_LABEL = "Uncategorised";
 const BOX_SCOPE: Record<string, string> = { scope1: "s1", scope2_location: "s2", scope2_market: "s2", biogenic: "biogenic" };
+const UNASSIGNED = { block: "block:unassigned", supporting: "supporting:unassigned" } as const;
+/** The Methodology review page's sections and boxes (services/methodology_review.py, BOXES). */
+const METHODOLOGY_SECTIONS: { key: string; label: string; boxes: [string, string][] }[] = [
+  {
+    key: "methodology:section:inventory",
+    label: "Inventory Boundary",
+    boxes: [
+      ["boundary", "Organizational boundary"], ["gases", "Gases covered"], ["scope1", "Scope 1 emission categories"],
+      ["scope2_location", "Scope 2 location-based"], ["scope2_market", "Scope 2 market-based"],
+      ["biogenic", "Biogenic emissions"], ["exclusions", "Exclusions"],
+    ],
+  },
+  {
+    key: "methodology:section:methods",
+    label: "Methods",
+    boxes: [
+      ["factors_scope1", "Scope 1 emission factors source"], ["factors_scope2", "Scope 2 emission factors source"],
+      ["gwp", "GWP source"], ["calculation", "Calculation methodology"],
+    ],
+  },
+];
+/** Keys from before the sub-tabs mirrored their tabs, and where they show now. */
+const ALIASES: Record<string, string> = {
+  "root:documents": UNASSIGNED.supporting,
+  "methodology:scope2": "methodology:section:inventory",
+  "methodology:factors": "methodology:section:methods",
+};
 
 interface Built {
   trees: Record<RequestTab, { nodes: TreeNode[]; uncategorised: TreeNode }>;
   index: Map<string, { node: TreeNode; tab: RequestTab }>;
 }
 
-function skeleton(tree: EvidenceTree, groups: { group: string; label: string }[]): Built {
+function skeleton(tree: EvidenceTree): Built {
   const documents: TreeNode[] = [node("block:summary", "Summary documents and workbook")];
   const verification: TreeNode[] = [];
   for (const scope of tree.blocks.supporting.scopes) {
@@ -78,16 +104,22 @@ function skeleton(tree: EvidenceTree, groups: { group: string; label: string }[]
       for (const l2 of c.level2s) cat.children.push(node(`${c.category}:${l2.level2}`, l2.label));
       if (c.general) cat.children.push(node(c.general.key, c.general.label, "general"));
       s.children.push(cat);
-      v.children.push(node(`verification:${c.category}`, c.label, "system", lock));
+      const checked = node(`verification:${c.category}`, c.label, "system", lock);
+      for (const l2 of c.level2s) checked.children.push(node(`verification:${c.category}:${l2.level2}`, l2.label));
+      v.children.push(checked);
     }
     documents.push(s);
     verification.push(v);
   }
-  const methodology = groups.map((g) => node(`methodology:${g.group}`, g.label));
+  documents.push(node(UNASSIGNED.supporting, "Unassigned supporting evidence"), node(UNASSIGNED.block, "Unassigned documents"));
+  const methodology = [
+    ...METHODOLOGY_SECTIONS.map((s) => node(s.key, s.label, "system", { children: s.boxes.map(([box, label]) => node(`methodology:${box}`, label)) })),
+    node("methodology:base_year", "Base year and recalculation"),
+  ];
   const trees: Built["trees"] = {
-    documents: { nodes: documents, uncategorised: node("root:documents", ROOT_LABEL) },
-    methodology: { nodes: methodology, uncategorised: node("root:methodology", ROOT_LABEL) },
-    verification: { nodes: verification, uncategorised: node("root:verification", ROOT_LABEL) },
+    documents: { nodes: documents, uncategorised: node("root:documents", "") },
+    methodology: { nodes: methodology, uncategorised: node("root:methodology", "") },
+    verification: { nodes: verification, uncategorised: node("root:verification", "") },
   };
   const index = new Map<string, { node: TreeNode; tab: RequestTab }>();
   const walk = (n: TreeNode, tab: RequestTab) => {
@@ -104,7 +136,7 @@ function skeleton(tree: EvidenceTree, groups: { group: string; label: string }[]
     placed = false;
     for (let i = 0; i < pending.length; i += 1) {
       const c = pending[i];
-      const parent = c.parentKey ? index.get(c.parentKey) : null;
+      const parent = c.parentKey ? index.get(ALIASES[c.parentKey] ?? c.parentKey) : null;
       if (c.parentKey && !parent) continue;
       const n = node(c.key, c.label, "user", { depth: c.depth });
       (parent ? parent.node.children : trees[c.tab].nodes).push(n);
@@ -129,22 +161,24 @@ function documentHomes(tree: EvidenceTree): Map<string, { key: string; fileName:
       for (const l2 of c.level2s) for (const line of l2.lines) line.documents.forEach((d) => put(d, `${c.category}:${l2.level2}`));
       c.general?.documents.forEach((d) => put(d, c.general!.key));
     }
-  [...tree.blocks.unassigned, ...tree.blocks.supporting.unassigned, ...tree.set_aside].forEach((d) => put(d, "root:documents"));
+  tree.blocks.unassigned.forEach((d) => put(d, UNASSIGNED.block));
+  [...tree.blocks.supporting.unassigned, ...tree.set_aside].forEach((d) => put(d, UNASSIGNED.supporting));
   return homes;
 }
 
-/** A request's default node: its document's place, its Methodology row's group, its data point's scope, else root. */
+/** A request's default node: its document's place, its Methodology row's box, its data point's scope, else Unassigned
+ *  supporting evidence. */
 function defaultNode(ask: Ask, built: Built, tree: EvidenceTree, homes: Map<string, { key: string }>, groupOf: Map<string, string>): string {
   const setAside = new Set(tree.set_aside.map((d) => d.document_id));
   const own = ask.source.documentId;
   const answer = threads[ask.id]?.answer?.documentId;
   // A request whose document was replaced follows the document that took its place.
   if (own && setAside.has(own) && answer && homes.has(answer)) return homes.get(answer)!.key;
-  if (own) return homes.get(own)?.key ?? "root:documents";
+  if (own) return homes.get(own)?.key ?? UNASSIGNED.supporting;
   if (ask.source.origin === "methodology_row" && ask.source.fieldKey) {
-    // A request on a whole box is filed on the box's group; the two Scope 2 boxes share one node.
-    const boxId = ask.source.fieldKey.startsWith("box:") ? ask.source.fieldKey.slice(4).replace(/^scope2_.*/, "scope2") : null;
-    const key = `methodology:${boxId ?? groupOf.get(ask.source.fieldKey) ?? ""}`;
+    const field = ask.source.fieldKey;
+    const named = `methodology:${field.startsWith("box:") ? field.slice(4) : groupOf.get(field) ?? ""}`;
+    const key = ALIASES[named] ?? named;
     return built.index.has(key) ? key : "root:methodology";
   }
   if (ask.source.origin === "data_point") {
@@ -153,29 +187,60 @@ function defaultNode(ask: Ask, built: Built, tree: EvidenceTree, homes: Map<stri
     const key = box ? `verification:scope:${BOX_SCOPE[box.key]}` : "root:verification";
     return built.index.has(key) ? key : "root:verification";
   }
-  return "root:documents";
+  return UNASSIGNED.supporting;
 }
 
 /**
- * A request as the tree lists it, from its replies (as the server works it out): closed when resolved or withdrawn,
- * draft when not yet sent, else awaiting your review when the latest reply (not deleted, not a system line) is the
- * client's and was written after the latest reopen (a reply the team already resolved does not count again).
- * Replies never change the request's own state.
+ * Who moved the request last and when it last became Sent, from its history and replies in time order (the server's
+ * request_service._walk): what was written while it was closed or withdrawn does not count.
  */
+function walkMoves(ask: Ask, replies: { at: string; client: boolean }[]): { client: boolean; since: string | null } {
+  const steps = [
+    ...replies.map((r) => ({ at: r.at, step: 0, kind: r.client ? "client" : "team" })),
+    ...ask.history.map((h) => ({ at: h.at, step: 1, kind: h.kind as string })),
+  ].sort((a, b) => a.at.localeCompare(b.at) || a.step - b.step);
+  let mover: "client" | "team" | null = null;
+  let since: string | null = null;
+  let closed = false;
+  for (const { at, step, kind } of steps) {
+    if (step) {
+      if (kind === "resolved" || kind === "withdrawn") closed = true;
+      else if (kind === "reopened") {
+        closed = false;
+        if (mover === "team") since = at;
+      } else if (kind === "sent") {
+        closed = false;
+        if (mover !== "team") since = at;
+        mover = "team";
+      }
+    } else if (!closed) {
+      if (kind === "team" && mover === "client") since = at;
+      mover = kind === "client" ? "client" : "team";
+    }
+  }
+  return { client: mover === "client", since: mover === "team" ? since : null };
+}
+
+/** A request as the tree lists it, with the status and dates worked out as the server does. */
 function summary(ask: Ask, key: string, fileName: string | null): TreeRequest {
   // The opening message (DA-2) is not a reply: not counted, and it never changes the status.
   const all = repliesOf(ask.id).filter((r) => !r.opening);
   const live = all.filter((r) => !r.deleted && r.authorKind !== "system");
   const last = live[live.length - 1];
-  const reopenedAt = ask.history.filter((h) => h.kind === "reopened").reduce((a, h) => (h.at > a ? h.at : a), "");
-  const clientWroteLast = last?.authorKind === "client" && last.createdAt > reopenedAt;
+  const moves = walkMoves(ask, live.map((r) => ({ at: r.createdAt, client: r.authorKind === "client" || Boolean(r.clientResponse) })));
   const status: ServerStatus =
-    ask.state === "withdrawn" || ask.state === "resolved" ? "closed" : ask.state === "not_yet_sent" ? "draft" : clientWroteLast ? "awaiting_review" : "awaiting_client";
+    ask.state === "withdrawn" ? "withdrawn" : ask.state === "resolved" ? "closed" : ask.state === "not_yet_sent" ? "draft" : moves.client ? "awaiting_review" : "awaiting_client";
+  const latest = (kind: string) => ask.history.filter((h) => h.kind === kind).at(-1)?.at ?? null;
   const times = [ask.raisedAt, ...ask.history.map((h) => h.at), ...all.map((r) => r.createdAt)];
   return {
     id: ask.id, title: ask.source.itemLabel, text: ask.whatIsNeeded, type: ask.type, state: ask.state,
     raisedBy: ask.raisedByName, raisedAt: ask.raisedAt, fileName, requestNumber: ask.requestNumber, category: key,
     status, replyCount: live.length,
+    sentTo: ask.state === "not_yet_sent" ? [] : (ask.sentTo ?? []).map((c) => c.name),
+    sentOn: ask.history.find((h) => h.kind === "sent")?.at ?? null,
+    pendingSince: status === "awaiting_client" ? moves.since : null,
+    closedOn: status === "closed" ? ask.resolution?.at ?? latest("resolved") : null,
+    withdrawnOn: status === "withdrawn" ? latest("withdrawn") : null,
     fileCount: live.reduce((n, r) => n + r.files.length, 0),
     lastActivityAt: times.reduce((a, b) => (b > a ? b : a), ""),
     lastReplyKind: last ? (last.authorKind === "client" ? "client" : "team") : null,
@@ -210,7 +275,7 @@ export function demoTreeRequest(engagementId: string, askId: string): TreeReques
   return null;
 }
 
-const emptyCounts = (): StatusCounts => ({ all: 0, draft: 0, awaiting_client: 0, awaiting_review: 0, closed: 0 });
+const emptyCounts = (): StatusCounts => ({ all: 0, draft: 0, awaiting_client: 0, awaiting_review: 0, closed: 0, withdrawn: 0 });
 
 function count(n: TreeNode): StatusCounts {
   const c = emptyCounts();
@@ -223,20 +288,22 @@ function count(n: TreeNode): StatusCounts {
     for (const s of Object.keys(c) as (keyof StatusCounts)[]) c[s] += k[s];
   }
   n.statusCounts = c;
-  n.closedCount = c.closed;
-  n.openCount = c.all - c.closed;
+  n.closedCount = c.closed + c.withdrawn;
+  n.openCount = c.all - n.closedCount;
   return c;
 }
 
 function build(engagementId: string): { built: Built; responses: Record<RequestTab, RequestTreeResponse> } {
   const tree = buildTree(null);
-  const { groups, groupOf } = demoMethodologyGroups(engagementId);
-  const built = skeleton(tree, groups);
+  const { groupOf } = demoMethodologyGroups(engagementId);
+  const built = skeleton(tree);
   const homes = documentHomes(tree);
   for (const ask of [...asks].sort((a, b) => a.raisedAt.localeCompare(b.raisedAt))) {
-    const chosen = [layout.moves[ask.id], (ask as Ask & { category?: string | null }).category].find((k) => k && built.index.has(k));
+    const chosen = [layout.moves[ask.id], (ask as Ask & { category?: string | null }).category]
+      .map((k) => (k ? ALIASES[k] ?? k : k))
+      .find((k) => k && built.index.has(k));
     const key = chosen ?? defaultNode(ask, built, tree, homes, groupOf);
-    const place = built.index.get(key) ?? built.index.get("root:documents")!;
+    const place = built.index.get(ALIASES[key] ?? key) ?? built.index.get(UNASSIGNED.supporting)!;
     const fileName = place.tab === "documents" && ask.source.documentId ? homes.get(ask.source.documentId)?.fileName ?? null : null;
     place.node.requests.push(summary(ask, place.node.key, fileName));
   }
@@ -248,7 +315,8 @@ function build(engagementId: string): { built: Built; responses: Record<RequestT
       const c = count(n);
       for (const s of Object.keys(total) as (keyof StatusCounts)[]) total[s] += c[s];
     }
-    tabTotals[t.tab] = { openCount: total.all - total.closed, closedCount: total.closed, statusCounts: total };
+    const ended = total.closed + total.withdrawn;
+    tabTotals[t.tab] = { openCount: total.all - ended, closedCount: ended, statusCounts: total };
   }
   const responses = Object.fromEntries(
     REQUEST_TABS.map((t) => [
@@ -348,7 +416,7 @@ export const requestTreeRoutes: DemoRoute[] = [
         }
       }
       const { built } = build(params.id);
-      const movedTo = `root:${found!.tab}`;
+      const movedTo = ALIASES[`root:${found!.tab}`] ?? `root:${found!.tab}`;
       const moved = [...gone].flatMap((k) => built.index.get(k)?.node.requests.map((r) => r.id) ?? []);
       const moves = { ...layout.moves };
       for (const id of moved) moves[id] = movedTo;
@@ -356,7 +424,7 @@ export const requestTreeRoutes: DemoRoute[] = [
       const n = moved.length;
       return {
         deleted: [...gone], movedRequests: n, movedTo,
-        message: n ? `${n} ${n === 1 ? "request was" : "requests were"} moved to ${ROOT_LABEL}.` : "No requests were moved.",
+        message: n ? `${n} ${n === 1 ? "request was" : "requests were"} moved to ${found!.tab === "documents" ? "Unassigned supporting evidence" : REQUEST_TABS.find((t) => t.tab === found!.tab)!.label}.` : "No requests were moved.",
       };
     },
   },

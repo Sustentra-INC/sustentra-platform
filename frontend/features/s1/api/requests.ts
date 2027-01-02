@@ -79,6 +79,15 @@ export interface SendMessage {
   recipients: { contactId: string }[];
 }
 
+/** `sentTo`: the contacts checked in "To" when nothing is emailed from here. `again`: send a request that is already
+ *  with the client once more. */
+export interface SendOptions {
+  sentTo?: string[];
+  again?: boolean;
+  /** With `again`: the request's latest activity as the page shows it. The server refuses (409) if the client replied after it. */
+  seenActivityAt?: string;
+}
+
 // The server's limits (api/requests.py). It forbids extra fields and refuses longer text.
 const LABEL_MAX = 300;
 const SHORT_MAX = 300;
@@ -186,9 +195,13 @@ export function sendRequests(
   askIds: string[],
   lineNumbers?: Record<string, number>,
   message?: SendMessage,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: SendOptions
 ): Promise<SentRequest> {
-  const body: { askIds: string[]; lineNumbers?: Record<string, number> } & Partial<SendMessage> = { askIds };
+  const body: { askIds: string[]; lineNumbers?: Record<string, number> } & Partial<SendMessage> & SendOptions = { askIds };
+  if (options?.sentTo) body.sentTo = options.sentTo;
+  if (options?.again) body.again = true;
+  if (options?.seenActivityAt) body.seenActivityAt = options.seenActivityAt;
   if (lineNumbers && Object.keys(lineNumbers).length > 0) body.lineNumbers = lineNumbers;
   if (message) {
     body.subject = message.subject;

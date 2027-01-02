@@ -30,8 +30,8 @@ def reply(minutes: int, kind: str, files: int = 0) -> dict:
         ("resolved", None, "closed"),
         ("resolved", "team", "closed"),
         ("resolved", "client", "closed"),  # a client reply on a resolved request reopens nothing
-        ("withdrawn", None, "closed"),
-        ("withdrawn", "client", "closed"),
+        ("withdrawn", None, "withdrawn"),
+        ("withdrawn", "client", "withdrawn"),
         ("some_legacy_state", "client", "closed"),
         (None, None, "closed"),
     ],
@@ -87,9 +87,12 @@ def test_the_tree_counts_each_status_per_node_and_per_tab() -> None:
             ask("m", "requested", "methodology_row")]
     activity = {"b": rs.summarize_replies([reply(1, "client", 1)])}
     tree = rts.build_tree("documents", None, asks, None, activity)
-    assert tree["statusCounts"] == {"all": 4, "draft": 1, "awaiting_client": 1, "awaiting_review": 1, "closed": 1}
-    assert tree["uncategorised"]["statusCounts"] == tree["statusCounts"]
-    by_id = {r["id"]: r for r in tree["uncategorised"]["requests"]}
+    assert tree["statusCounts"] == {"all": 4, "draft": 1, "awaiting_client": 1, "awaiting_review": 1, "closed": 1,
+                                    "withdrawn": 0}
+    assert tree["uncategorised"]["requests"] == []  # no Uncategorised group on Supporting documents
+    unassigned = next(n for n in tree["nodes"] if n["key"] == "supporting:unassigned")
+    assert unassigned["statusCounts"] == tree["statusCounts"]
+    by_id = {r["id"]: r for r in unassigned["requests"]}
     assert by_id["b"]["status"] == "awaiting_review" and by_id["b"]["hasNewClientFile"] is True
     assert by_id["b"]["replyCount"] == 1 and by_id["b"]["fileCount"] == 1 and by_id["a"]["replyCount"] == 0
     assert tree["tabCounts"]["documents"]["openCount"] == 3 and tree["tabCounts"]["methodology"]["openCount"] == 1

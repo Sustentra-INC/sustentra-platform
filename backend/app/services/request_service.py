@@ -6,12 +6,13 @@ what happened (state, request and line numbers, resolution, withdrawal reason, w
 raised it, and the history), so a browser can neither skip a step nor put someone
 else's name on an action.
 
-    from \\ action   edit   send        resolve    withdraw
-    not_yet_sent     ok     requested   409        withdrawn
-    requested        409    409         resolved   withdrawn
-    resolved         409    409         409        409
-    withdrawn        409    409         409        409
+    from \\ action   edit   send        resolve    withdraw    reopen
+    not_yet_sent     ok     requested   409        withdrawn   409
+    requested        409    again*      resolved   withdrawn   409
+    resolved         409    409         409        409         requested
+    withdrawn        409    409         409        409         requested, or not_yet_sent if never sent
 
+* ``send_again``: only when the sender asks for it, so a double-clicked send is still refused.
 An unknown (legacy) state refuses every action. A follow-up can only be raised on a
 resolved request. Every transition returns a new ask with one event appended to its
 history; earlier events are never rewritten, and the request and line numbers stay
@@ -44,7 +45,7 @@ _ALLOWED = {
     "edit": (NOT_YET_SENT,),
     "send": (NOT_YET_SENT,),
     "resolve": (REQUESTED,),
-    "reopen": (RESOLVED,),
+    "reopen": (RESOLVED, WITHDRAWN),
     "withdraw": (NOT_YET_SENT, REQUESTED),
 }
 
@@ -63,7 +64,6 @@ _REFUSALS = {
     ("resolve", WITHDRAWN): "{name} is withdrawn and can't be closed.",
     ("reopen", NOT_YET_SENT): "{name} hasn't been sent yet, so there is nothing to reopen.",
     ("reopen", REQUESTED): "{name} is already open.",
-    ("reopen", WITHDRAWN): "{name} is withdrawn and can't be reopened. Add a new request instead.",
     ("withdraw", RESOLVED): "{name} is closed and can't be withdrawn. Reopen it if the problem came back.",
     ("withdraw", WITHDRAWN): "{name} is already withdrawn.",
 }
@@ -278,16 +278,34 @@ def resolve(
     return resolved
 
 
+def was_sent(ask: Mapping[str, Any]) -> bool:
+    """Whether the request was ever sent to the client: it has a request number, or a ``sent`` event."""
+
+    return request_number(ask) is not None or first_event(ask, "sent") is not None
+
+
+def send_again(ask: Mapping[str, Any], actor: Actor, at: datetime) -> dict[str, Any]:
+    """A request that is with the client, sent once more (to the same or other contacts). It keeps its numbers; the new
+    ``sent`` event moves it back to Sent."""
+
+    if ask.get("state") != REQUESTED:
+        raise RequestConflict("Reload the page to see the current requests.")
+    number = request_number(ask)
+    return _appended(ask, _event("sent", actor, at, f"request {number}" if number is not None else None))
+
+
 def reopen(ask: Mapping[str, Any], actor: Actor, at: datetime) -> dict[str, Any]:
-    """A resolved request goes back to ``requested``. Its status is not stored: ``derive_status`` shows
-    ``awaiting_review`` when the client wrote last, else ``awaiting_client``. The resolution is cleared; the history
-    keeps the ``resolved`` event. A conclusion leaves the request and is kept on the ``reopened`` event."""
+    """A closed or withdrawn request goes back to what it was: ``requested`` (``not_yet_sent`` for one withdrawn before it
+    was ever sent). Its status is not stored: ``status_of`` works out the one it had before from the history and the
+    replies. The resolution and the withdrawal reason are cleared; the history keeps the events. A conclusion leaves the
+    request and is kept on the ``reopened`` event."""
 
     _check(ask, "reopen")
     event = _event("reopened", actor, at)
     if ask.get("conclusion") is not None:
         event["conclusion"] = copy.deepcopy(ask["conclusion"])
-    reopened = _appended(ask, event, state=REQUESTED, resolution=None)
+    state = REQUESTED if ask.get("state") == RESOLVED or was_sent(ask) else NOT_YET_SENT
+    reopened = _appended(ask, event, state=state, resolution=None, withdrawReason=None)
     reopened.pop("conclusion", None)
     return reopened
 
@@ -298,57 +316,38 @@ def withdraw(ask: Mapping[str, Any], reason: str, actor: Actor, at: datetime) ->
 
 
 # --- the thread under a request (BE-6) ----------------------------------------------------------
-AWAITING_CLIENT = "awaiting_client"
-AWAITING_REVIEW = "awaiting_review"
+AWAITING_CLIENT = "awaiting_client"  # shown as "Sent"
+AWAITING_REVIEW = "awaiting_review"  # shown as "Response received"
 CLOSED = "closed"
 DRAFT = "draft"
-STATUSES = (DRAFT, AWAITING_CLIENT, AWAITING_REVIEW, CLOSED)
+STATUSES = (DRAFT, AWAITING_CLIENT, AWAITING_REVIEW, CLOSED, WITHDRAWN)
+# The words every screen and file shows for a status.
+STATUS_LABEL = {DRAFT: "Draft", AWAITING_CLIENT: "Sent", AWAITING_REVIEW: "Response received", CLOSED: "Closed",
+                WITHDRAWN: "Withdrawn"}
 TEAM = "team"
 CLIENT = "client"
 AUTHOR_KINDS = (TEAM, CLIENT)
 
 
 def derive_status(state: Any, last_reply_kind: str | None) -> str:
-    """What the list shows for a request, from its state and who wrote the latest reply that is not deleted:
+    """What is shown for a request, from its state and who moved it last:
 
-        state                  latest reply   status
-        resolved / withdrawn   any            closed
-        not_yet_sent           any            draft
-        requested              none / team    awaiting_client
-        requested              client         awaiting_review
+        state           last move             status (shown as)
+        not_yet_sent    any                   draft (Draft)
+        requested       none / team / sent    awaiting_client (Sent)
+        requested       client                awaiting_review (Response received)
+        resolved        any                   closed (Closed)
+        withdrawn       any                   withdrawn (Withdrawn)
 
-    The ask's own state machine is unchanged: a reply never moves it, so a client reply on a resolved request is
-    shown in its thread and the request stays closed (the team follows up with the existing follow-up rule). A state
-    this version does not know counts as closed: nothing can be done with it."""
+    The ask's own state machine is unchanged: a reply never moves it, so a client reply on a closed request is shown in
+    its thread and the request stays closed. A state this version does not know counts as closed: nothing can be done
+    with it."""
 
     if state == NOT_YET_SENT:
         return DRAFT
     if state == REQUESTED:
         return AWAITING_REVIEW if last_reply_kind == CLIENT else AWAITING_CLIENT
-    return CLOSED
-
-
-def _reopened_at(ask: Mapping[str, Any]) -> str | None:
-    history = ask.get("history")
-    if not isinstance(history, list):
-        return None
-    for event in reversed(history):
-        if isinstance(event, Mapping) and event.get("kind") == "reopened" and isinstance(event.get("at"), str):
-            return str(event["at"])
-    return None
-
-
-def status_of(ask: Mapping[str, Any], activity: Activity | None) -> str:
-    """``derive_status`` for an ask: after a reopen only a reply written after the ``reopened`` event counts, so a client
-    reply the team had already resolved does not make a reopened request ``awaiting_review``. (``stamp`` strings sort
-    as times.)"""
-
-    act = activity or NO_ACTIVITY
-    kind = act.last_reply_kind
-    reopened = _reopened_at(ask)
-    if kind is not None and reopened is not None and (act.last_reply_at or "") <= reopened:
-        kind = None
-    return derive_status(ask.get("state"), kind)
+    return WITHDRAWN if state == WITHDRAWN else CLOSED
 
 
 @dataclass(frozen=True)
@@ -357,9 +356,10 @@ class Activity:
 
     reply_count: int = 0  # replies that are not deleted
     file_count: int = 0  # files of those replies
-    last_reply_kind: str | None = None  # author_kind of the latest of them
+    last_reply_kind: str | None = None  # author_kind of the latest of them (a client response counts as the client's)
     last_reply_at: str | None = None  # its time, in ``stamp`` format
     has_new_client_file: bool = False  # the latest client reply has a file and no team reply came after it
+    moves: tuple[tuple[str, str], ...] = ()  # every reply as (stamp, kind), oldest first
 
 
 NO_ACTIVITY = Activity()
@@ -367,26 +367,126 @@ NO_ACTIVITY = Activity()
 
 def summarize_replies(replies: Iterable[Mapping[str, Any]]) -> Activity:
     """The activity of one request from its replies that are not deleted, each ``{author_kind, created_at (datetime),
-    file_count}`` (any order)."""
+    file_count, client_response?}`` (any order). A client response added by the team counts as the client's."""
 
     ordered = sorted(replies, key=lambda r: r["created_at"])
     if not ordered:
         return NO_ACTIVITY
-    last = ordered[-1]
-    client = [r for r in ordered if r["author_kind"] == CLIENT]
+    kinds = [CLIENT if r.get("client_response") else r["author_kind"] for r in ordered]
+    client = [r for r, kind in zip(ordered, kinds, strict=True) if kind == CLIENT]
     new_file = False
     if client:
         latest_client = client[-1]
         new_file = latest_client["file_count"] > 0 and not any(
-            r["author_kind"] == TEAM and r["created_at"] > latest_client["created_at"] for r in ordered
-        )
+            kind == TEAM and r["created_at"] > latest_client["created_at"]
+            for r, kind in zip(ordered, kinds, strict=True))
     return Activity(
         reply_count=len(ordered),
         file_count=sum(int(r["file_count"]) for r in ordered),
-        last_reply_kind=last["author_kind"],
-        last_reply_at=stamp(last["created_at"]),
+        last_reply_kind=kinds[-1],
+        last_reply_at=stamp(ordered[-1]["created_at"]),
         has_new_client_file=new_file,
+        moves=tuple((stamp(r["created_at"]), kind) for r, kind in zip(ordered, kinds, strict=True)),
     )
+
+
+def _events(ask: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    history = ask.get("history")
+    return [e for e in history if isinstance(e, Mapping) and isinstance(e.get("at"), str)] \
+        if isinstance(history, list) else []
+
+
+def first_event(ask: Mapping[str, Any], kind: str) -> str | None:
+    return next((str(e["at"]) for e in _events(ask) if e.get("kind") == kind), None)
+
+
+def last_event(ask: Mapping[str, Any], kind: str) -> str | None:
+    return next((str(e["at"]) for e in reversed(_events(ask)) if e.get("kind") == kind), None)
+
+
+def _walk(ask: Mapping[str, Any], activity: Activity) -> tuple[str | None, str | None]:
+    """Goes through the history and the replies in time order. Returns who moved the request last (``CLIENT`` or
+    ``TEAM``; what ``derive_status`` needs) and when it last became Sent (None when the record does not say). What the
+    team wrote while a request was closed or withdrawn does not count, so a reopen gives back what it had before. What
+    the client wrote on a closed one does: it is an answer nobody has looked at, so the reopened request shows Response
+    received.
+    (``stamp`` strings sort as times.)"""
+
+    replies = activity.moves
+    if not replies and activity.last_reply_kind is not None:
+        replies = ((activity.last_reply_at or "", activity.last_reply_kind),)
+    # A reply written at the same moment as a step comes first.
+    steps = sorted([*((at, 0, kind) for at, kind in replies),
+                    *((str(e["at"]), 1, str(e.get("kind"))) for e in _events(ask))], key=lambda s: (s[0], s[1]))
+    mover: str | None = None  # None: not sent, as far as the record shows
+    since: str | None = None
+    closed: str | None = None  # the step that ended it, while it is ended
+    for at, is_step, kind in steps:
+        if is_step:
+            if kind in ("resolved", "withdrawn"):
+                closed = kind
+            elif kind == "reopened":
+                closed = None
+                if mover == TEAM:
+                    since = at
+            elif kind == "sent":
+                closed = None
+                if mover != TEAM:
+                    since = at
+                mover = TEAM
+        elif not closed or (closed == "resolved" and kind == CLIENT):
+            if kind == TEAM and mover == CLIENT:
+                since = at
+            mover = CLIENT if kind == CLIENT else TEAM
+    return mover, since if mover == TEAM else None
+
+
+def status_of(ask: Mapping[str, Any], activity: Activity | None) -> str:
+    """``derive_status`` for an ask, from its history and its replies."""
+
+    return derive_status(ask.get("state"), _walk(ask, activity or NO_ACTIVITY)[0])
+
+
+def dates_of(ask: Mapping[str, Any], activity: Activity | None) -> dict[str, str | None]:
+    """The Dates column, as ``stamp`` strings, each None where it does not apply or the record does not hold it:
+
+    * ``sentOn``: the first send.
+    * ``pendingSince``: only while the status is Sent, when the request last became Sent.
+    * ``closedOn`` / ``withdrawnOn``: only while it is closed / withdrawn."""
+
+    act = activity or NO_ACTIVITY
+    state = ask.get("state")
+    status = status_of(ask, act)
+    resolution = ask.get("resolution")
+    closed_at = last_event(ask, "resolved")
+    if closed_at is None and isinstance(resolution, Mapping) and isinstance(resolution.get("at"), str):
+        closed_at = resolution["at"]
+    return {
+        "sentOn": first_event(ask, "sent"),
+        "pendingSince": _walk(ask, act)[1] if status == AWAITING_CLIENT else None,
+        "closedOn": closed_at if state == RESOLVED else None,
+        "withdrawnOn": last_event(ask, "withdrawn") if state == WITHDRAWN else None,
+    }
+
+
+def sent_to(ask: Mapping[str, Any], names: Mapping[str, str] | None = None) -> list[str]:
+    """The client contacts the request was last sent to, by name (their name in Setup now, else the one kept at the
+    time). Nothing for a draft, or where the record does not say who it went to (never guessed)."""
+
+    if ask.get("state") == NOT_YET_SENT:
+        return []
+    kept = ask.get("sentTo")
+    if not isinstance(kept, list):
+        message = ask.get("sentMessage")  # requests sent before ``sentTo`` was stored
+        kept = message.get("recipients") if isinstance(message, Mapping) else None
+    out: list[str] = []
+    for entry in kept if isinstance(kept, list) else []:
+        if not isinstance(entry, Mapping):
+            continue
+        name = (names or {}).get(str(entry.get("contactId"))) or entry.get("name") or entry.get("email")
+        if name and str(name) not in out:
+            out.append(str(name))
+    return out
 
 
 def last_activity_at(ask: Mapping[str, Any], activity: Activity) -> str | None:

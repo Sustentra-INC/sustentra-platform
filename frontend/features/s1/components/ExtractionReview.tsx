@@ -47,6 +47,8 @@ interface ExtractionReviewProps {
   /** The calculation line these values are for, when the document is on several and only this line's show. */
   lineLabel?: string;
   /** The opened document's evidence row: its header says when Claude suggested the type. */
+  /** Each document's fuel names, from the tree (Add to requests says what a document is about). */
+  fuels?: Map<string, string[]>;
   typeItem?: EvidenceItem;
   /** The document sits in Block 1 (Summary documents and workbook): reference only, so no values to review.
    *  Decided by placement; without it the detected type decides, as it did before. */
@@ -178,6 +180,7 @@ export function ExtractionReview({
   initialDocumentId,
   lineLabel,
   typeItem,
+  fuels,
   inSummaryBlock,
   onPlaceOnFacility,
   initialValueId,
@@ -664,6 +667,8 @@ export function ExtractionReview({
       fieldKey: v.id,
       // The value WITH its document name (spec) — this shows on Evidence requests.
       itemLabel: `${v.whatItIs} · ${v.filename}`,
+      // About: the document, with its fuel, and its facility when it has one.
+      about: [v.filename, fuels?.get(v.documentId)?.join(", "), facilityName].filter(Boolean).join(" · "),
       facilityName,
       period: v.period,
       scope,
@@ -775,7 +780,7 @@ export function ExtractionReview({
       // say nothing of it.
       if (!modalTargetOpen(mine)) return;
       setModalTarget(null);
-      flash("Added to requests · not yet sent");
+      flash("Added to requests");
     });
   }
 

@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from backend.app.api import documents as documents_api
 from backend.app.api.engagement_access import register_coded_errors
 from backend.app.api.engagements import _visible, require_open_engagement
+from backend.app.api.evidence_tree import stored_document_decisions
 from backend.app.api.s1_access import can_see, s1_reader, s1_writer
 from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session, get_sessionmaker_dependency
@@ -39,7 +40,9 @@ from backend.app.services.document_content_service import (
     document_content,
     document_content_at,
 )
+from backend.app.services import request_file_service as rfs
 from backend.app.services import request_notification_service as notifications
+from backend.app.services import request_origin as ro
 from backend.app.services import request_reply_service as replies
 from backend.app.services import request_service as rs
 from backend.app.services import request_tree_service as rts
@@ -130,8 +133,15 @@ async def get_thread(
         activity = (await replies.activity(db, engagement["id"], [ask_id])).get(ask_id)
     except ReplyError as exc:
         raise _fail(exc) from exc
-    summary = rts.request_summary(ask, rts.key_of(ask), None, activity)
+    summary = rts.request_summary(ask, rts.key_of(ask), None, activity, notifications.contact_names(engagement))
     summary["fileName"] = await _document_name(engagement, user, summary["documentId"])
+    # A file already saved or replaced says so, so its row holds after a reload and for other people. Team only: the
+    # client portal reads the thread through its own route.
+    placed = ro.placed_files(await stored_document_decisions(db, engagement), rfs.block_of)
+    for reply in found:
+        for file in reply["files"]:
+            if file["id"] in placed:
+                file["placed"] = placed[file["id"]]
     return {"ask": summary, "replies": found}
 
 
@@ -185,13 +195,16 @@ async def add_reply(
     body: str = Form(""),
     files: list[UploadFile] | None = File(None),
     idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
+    client_response: bool = Form(False, alias="clientResponse"),
     user: CurrentUser = Depends(s1_writer),
     db: AsyncSession = Depends(get_db_session, scope="function"),
     sessions: async_sessionmaker[AsyncSession] = Depends(get_sessionmaker_dependency),
     send_email: TaskEmailSender = Depends(get_task_email_sender),
 ) -> dict[str, Any]:
-    reply = await create_reply(engagement_id, ask_id, request, response, body, files, idempotency_key, user, db)
-    if response.status_code != 200 and reply.get("authorKind") == rs.TEAM:  # 200: a double submit, told once already
+    reply = await create_reply(engagement_id, ask_id, request, response, body, files, idempotency_key, user, db,
+                               client_response=client_response)
+    # A client response is the client's own answer written down: nobody is told or emailed about it.
+    if response.status_code != 200 and reply.get("authorKind") == rs.TEAM and not reply.get("clientResponse"):  # 200: a double submit, told once already
         # BE-10: the tagged clients with portal access are told (in-app now, email after the commit).
         try:
             engagement = await _engagement(db, engagement_id, user, write=False)
@@ -213,6 +226,8 @@ async def create_reply(
     idempotency_key: str | None,
     user: CurrentUser,
     db: AsyncSession,
+    *,
+    client_response: bool = False,
 ) -> dict[str, Any]:
     """The reply flow itself, shared by the team's route and the client portal's (BE-8): same limits, same
     validation, same idempotency, same cleanup. Who the reply is written as is ``replies.author_for``."""
@@ -224,6 +239,8 @@ async def create_reply(
         ask = await replies.load_ask(db, engagement, ask_id)
         if ask.get("state") == rs.NOT_YET_SENT:
             raise ReplyError(409, "request_not_sent")  # the thread starts when the request is sent
+        if client_response and (author.kind != rs.TEAM or ask.get("state") != rs.REQUESTED):
+            raise ReplyError(409, "request_not_open")  # closed or withdrawn: reopen it first
         key = replies.clean_idempotency_key(idempotency_key)
         text_body = replies.clean_body(body)
         # A browser sends an empty file part for an empty file input: that is no file.
@@ -244,7 +261,7 @@ async def create_reply(
             for content, info in checked:
                 stored.append(await run_in_threadpool(_store, storage, engagement, replies.new_file_id(), content, info))
             return await replies.add_reply(db, engagement, user, author, ask_id, body=text_body, files=stored, key=key,
-                                           meta=_meta(request))
+                                           meta=_meta(request), client_response=client_response)
         except BaseException:
             # Nothing was written for this reply (the transaction rolls back): do not leave its bytes behind.
             await run_in_threadpool(_discard, storage, [item.storage_key for item in stored])

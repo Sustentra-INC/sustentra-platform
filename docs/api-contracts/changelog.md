@@ -1,5 +1,19 @@
 # Changelog
 
+## Requests page: five statuses, client response, Add to requests window (1 Jan 2027, PRO-196)
+
+**Migration 0066** (`request_replies.client_response`, new table `evidence_arrival_opens`); backwards compatible. See `requests.md`, "Statuses and dates".
+
+- `status` gains `withdrawn` and `statusCounts` gains `withdrawn`. `closedCount` counts closed and withdrawn.
+- "Awaiting your review" now means the client moved the request last; a team reply puts it back to Sent.
+- Reopen works on closed and withdrawn requests and no longer emails the client. Assignees are still emailed.
+- A send emails only the contacts picked in the send window, and only they get the request's later emails. Anyone else tagged is told in the app on a first send. "Record as sent" emails nobody.
+- Request summaries gain `sentTo`, `sentOn`, `pendingSince`, `closedOn`, `withdrawnOn`. Send gains `sentTo` and `again`. A reply can be `clientResponse`.
+- Close, Withdraw and Reopen are no longer refused for a request whose kept messages fill its size limit. A client reply still uploading when the request is withdrawn is refused (`409 request_withdrawn`). The list gives a calculation-line request the same category as the tree.
+- Tree nodes changed: Unassigned documents, Unassigned supporting evidence, methodology sections and boxes, verification fuels. No "Uncategorised".
+- New route `POST .../evidence/arrivals/{document_id}/opened`; arrivals gains `opened_document_ids`.
+- The team thread's reply files gain `placed` once saved or used to replace a document.
+
 ## The facility list's Accept says who by name (PRO-172, 30 Dec 2026)
 
 No migration, no new route. **No number changes.** `facility_shares` of an accepted list also has `accepted_by_name` and `accepted_by_login`, kept in `settings.facilityShares` by the Accept from now on. An older Accept has neither key. An accepted Methodology decision also has `accepted: {by, at}`, which a Revert restores; `by` and `at` are unchanged. For an older decision the read fills it from the history where that is certain. The export's Method sheet ("Decided by", "Decided at") gives an accepted answer its accepter, as the page does, and leaves both empty where none was kept and a Revert came last. See [methodology-review.md](methodology-review.md).

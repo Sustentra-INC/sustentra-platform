@@ -289,7 +289,11 @@ def tree(engagement_id: str, tab: str = "documents") -> dict[str, Any]:
 
 
 def listed(engagement_id: str) -> dict[str, dict[str, Any]]:
-    return {r["id"]: r for r in tree(engagement_id)["uncategorised"]["requests"]}
+    body = tree(engagement_id)
+    nodes = [*body["nodes"], body["uncategorised"]]
+    for node in nodes:  # walked as it grows: every node and sub-node
+        nodes.extend(node["children"])
+    return {r["id"]: r for node in nodes for r in node["requests"]}
 
 
 def client_reply(engagement_id: str, ask_id: str, with_file: bool, seconds_from_now: int = 0) -> None:
@@ -312,19 +316,18 @@ def test_status_counts_and_last_activity_in_the_tree() -> None:
         raise_and_send(engagement, ask_id, send=ask_id != "A4")
     assert call("POST", f"{BASE}/{engagement}/requests/A3/withdraw", "a_member", {"reason": "not needed"}).status_code == 200
     reply_ok(engagement, ask_id="A1", files=[pdf_file()])  # the team wrote last: waiting on the client
-    client_reply(engagement, "A2", with_file=True, seconds_from_now=-60)  # the client wrote last, with a file
+    client_reply(engagement, "A2", with_file=True)  # the client wrote last, with a file
 
     body = tree(engagement)
     rows = listed(engagement)
     assert {i: r["status"] for i, r in rows.items()} == {
-        "A1": "awaiting_client", "A2": "awaiting_review", "A3": "closed", "A4": "draft"}
+        "A1": "awaiting_client", "A2": "awaiting_review", "A3": "withdrawn", "A4": "draft"}
     assert (rows["A1"]["replyCount"], rows["A1"]["fileCount"], rows["A1"]["lastReplyKind"]) == (1, 1, "team")
     assert (rows["A2"]["replyCount"], rows["A2"]["fileCount"], rows["A2"]["lastReplyKind"]) == (1, 1, "client")
     assert rows["A2"]["hasNewClientFile"] is True and rows["A1"]["hasNewClientFile"] is False
     assert rows["A3"]["replyCount"] == 0 and rows["A3"]["lastReplyKind"] is None
     assert rows["A1"]["lastActivityAt"] >= rows["A4"]["lastActivityAt"]  # the team reply is the latest thing on A1
-    assert body["statusCounts"] == {"all": 4, "draft": 1, "awaiting_client": 1, "awaiting_review": 1, "closed": 1}
-    assert body["uncategorised"]["statusCounts"] == body["statusCounts"]
+    assert body["statusCounts"] == {"all": 4, "draft": 1, "awaiting_client": 1, "awaiting_review": 1, "closed": 0, "withdrawn": 1}
     assert body["tabCounts"]["documents"] == {"openCount": 3, "closedCount": 1, "statusCounts": body["statusCounts"]}
     assert body["tabCounts"]["methodology"]["statusCounts"]["all"] == 0
 

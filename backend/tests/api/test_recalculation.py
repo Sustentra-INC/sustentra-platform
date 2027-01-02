@@ -52,6 +52,11 @@ def wired(monkeypatch: pytest.MonkeyPatch) -> FakeStore:
 
     monkeypatch.setattr(recalculation_api.comment_service, "box_note_counts", no_notes)
 
+    async def no_replies(db, engagement_id):  # noqa: ANN001, ANN202 - the export's request statuses: no database here
+        return {}
+
+    monkeypatch.setattr(recalculation_api.request_reply_service, "activity", no_replies)
+
     async def no_audit(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
         return None
 

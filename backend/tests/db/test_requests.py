@@ -461,7 +461,10 @@ def _client_reply(engagement_id: str, ask_id: str, seconds_from_now: int = 0) ->
 
 def _status(engagement_id: str, ask_id: str) -> str:
     tree = call("GET", f"{BASE}/{engagement_id}/requests/tree?tab=documents", "a_member").json()
-    return next(r["status"] for r in tree["uncategorised"]["requests"] if r["id"] == ask_id)
+    nodes = [*tree["nodes"], tree["uncategorised"]]
+    for node in nodes:  # walked as it grows: every node and sub-node
+        nodes.extend(node["children"])
+    return next(r["status"] for node in nodes for r in node["requests"] if r["id"] == ask_id)
 
 
 def _resolved(engagement_id: str, ask_id: str = "ASK-1") -> None:
@@ -494,7 +497,7 @@ def test_reopen_shows_awaiting_review_when_the_client_replied_last() -> None:
     assert _status(engagement, "ASK-1") == "awaiting_review"
 
 
-def test_reopen_is_refused_unless_the_request_is_resolved() -> None:
+def test_reopen_is_refused_unless_the_request_is_closed_or_withdrawn() -> None:
     engagement = create()["id"]
     raise_request(engagement, "ASK-1")
     draft = act(engagement, "ASK-1", "reopen")
@@ -502,15 +505,23 @@ def test_reopen_is_refused_unless_the_request_is_resolved() -> None:
     send(engagement, ["ASK-1"])
     open_ = act(engagement, "ASK-1", "reopen")
     assert (open_.status_code, open_.json()["detail"]) == (409, "Request 1 is already open.")
-    raise_request(engagement, "ASK-2")
-    act(engagement, "ASK-2", "withdraw", {"reason": "No"})
-    before = stored("ASK-2")
-    withdrawn = act(engagement, "ASK-2", "reopen")
-    assert withdrawn.status_code == 409 and "withdrawn" in withdrawn.json()["detail"]
-    assert stored("ASK-2") == before
     assert act(engagement, "ASK-9", "reopen").status_code == 404
     assert act(engagement, "bad key!", "reopen").status_code in (404, 422)
     assert not [e for e in events() if e["event_type"] == "request_reopened"]
+
+
+def test_a_withdrawn_request_reopens_to_what_it_was() -> None:
+    engagement = create()["id"]
+    raise_request(engagement, "ASK-1")
+    raise_request(engagement, "ASK-2")
+    send(engagement, ["ASK-1"])
+    for ask_id in ("ASK-1", "ASK-2"):
+        assert act(engagement, ask_id, "withdraw", {"reason": "No"}).status_code == 200
+        assert _status(engagement, ask_id) == "withdrawn"
+    assert act(engagement, "ASK-1", "reopen").json()["state"] == "requested"
+    assert _status(engagement, "ASK-1") == "awaiting_client"
+    assert act(engagement, "ASK-2", "reopen").json()["state"] == "not_yet_sent"
+    assert _status(engagement, "ASK-2") == "draft"
 
 
 def test_reopen_follows_the_same_access_rules_as_resolve() -> None:
@@ -579,17 +590,15 @@ def test_a_methodology_request_cannot_be_reopened_beside_a_newer_open_one_for_th
     assert act(engagement, first["id"], "reopen").status_code == 200
 
 
-def test_after_a_reopen_only_a_reply_written_since_counts_for_the_status() -> None:
+def test_a_reopen_restores_the_status_from_before_the_close() -> None:
     engagement = create()["id"]
     raise_request(engagement, "ASK-1")
     send(engagement, ["ASK-1"])
-    _client_reply(engagement, "ASK-1", seconds_from_now=-60)  # the client answered, then the team resolved it
+    _client_reply(engagement, "ASK-1")  # the client answered, then the team resolved it
     assert _status(engagement, "ASK-1") == "awaiting_review"
     act(engagement, "ASK-1", "resolve", {})
     assert act(engagement, "ASK-1", "reopen").status_code == 200
-    assert _status(engagement, "ASK-1") == "awaiting_client"  # that old reply does not count again
-    _client_reply(engagement, "ASK-1", seconds_from_now=30)
-    assert _status(engagement, "ASK-1") == "awaiting_review"  # a new one does
+    assert _status(engagement, "ASK-1") == "awaiting_review"  # what it was before it was closed
 
 
 def test_reopening_a_request_of_a_removed_methodology_row_is_404() -> None:
@@ -681,3 +690,21 @@ def test_a_calculation_line_request_follows_the_normal_guards() -> None:
     engagement = create()
     source = {"origin": "calculation_line", "itemLabel": "x", "lineKey": LINE}
     assert raise_request(engagement["id"], source=source, token="provider").status_code == 403
+
+
+def test_send_again_keeps_the_number_and_records_the_new_contacts_without_emailing() -> None:
+    engagement = create()["id"]
+    raise_request(engagement, "ASK-1")
+    raise_request(engagement, "ASK-2")
+    url = f"{BASE}/{engagement}/requests/send"
+    draft = call("POST", url, "a_member", {"askIds": ["ASK-2"], "again": True})
+    assert draft.status_code == 409, draft.text
+    send(engagement, ["ASK-1"])
+    two = call("POST", url, "a_member", {"askIds": ["ASK-1", "ASK-2"], "again": True})
+    assert (two.status_code, two.json()["detail"]) == (422, "one_request_at_a_time")
+    again = call("POST", url, "a_member", {"askIds": ["ASK-1"], "again": True})
+    assert again.status_code == 200, again.text
+    payload = json.loads(stored("ASK-1")[0])
+    assert payload["requestNumber"] == 1
+    assert [e["kind"] for e in payload["history"]] == ["raised", "sent", "sent"]
+

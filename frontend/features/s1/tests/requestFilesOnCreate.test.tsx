@@ -278,8 +278,6 @@ describe("the opening message in the thread", () => {
       />
     );
     const title = await screen.findByRole("button", { name: draft.whatIsNeeded }, SOON);
-    const row = title.closest("tr")!;
-    expect(row.querySelector(".s1-reqtree-c-replies")).toHaveTextContent(/^1$/);
     fireEvent.click(title);
     const t = screen.getByRole("region", { name: `Thread: ${draft.itemLabel}` });
     const items = within(t).getAllByRole("listitem");

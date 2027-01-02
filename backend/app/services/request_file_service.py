@@ -95,6 +95,16 @@ def folders_of(loaded: Loaded, settings: Mapping[str, Any] | None) -> list[Folde
     return out
 
 
+def block_of(key: Any) -> list[str]:
+    """The block a folder key sits in, where the page's block says more than "Supporting documents"; else nothing."""
+
+    if not isinstance(key, str):
+        return []
+    if key == cl.BLOCK_SUMMARY or key.startswith(FOLDER_PREFIX):
+        return [BLOCK_LABEL]
+    return [UNASSIGNED_LABELS[key]] if key in UNASSIGNED_LABELS else []
+
+
 def folder_or_refuse(folders: Sequence[Folder], key: Any) -> Folder:
     """The folder with this key (422 ``invalid_folder`` for anything else: unknown, stale, not a text)."""
 
@@ -144,7 +154,8 @@ def request_node(ask: Mapping[str, Any], loaded: Loaded, settings: Mapping[str, 
         key = rts.default_key(ask, context)
         if rts.tab_of_key(key, {}) != "documents":
             return None
-    return key if key and not key.startswith("root:") else None
+    # The Unassigned folders are where a request goes when nothing places it: they suggest no folder for its files.
+    return key if key and not key.startswith("root:") and key not in rts.UNASSIGNED_NODES else None
 
 
 def node_label(node: str | None, loaded: Loaded) -> str | None:
@@ -436,10 +447,14 @@ def suggestions(*, loaded: Loaded, settings: Mapping[str, Any] | None, decisions
 # --- what a save or a replace writes --------------------------------------------------------------
 def origin_record(action: str, *, ask_id: str, reply_id: str, file_id: str, user_id: str, user_name: str, at: str,
                   folder_key: str, folder_name: str | None = None, replaced_document_id: str | None = None,
-                  old_accepted_values_set_aside: int | None = None) -> dict[str, Any]:
+                  old_accepted_values_set_aside: int | None = None, folder_path: Sequence[str] = (),
+                  replaced_name: str | None = None) -> dict[str, Any]:
     return {"kind": ro.ORIGIN_KIND, "action": action, "ask_id": ask_id, "reply_id": reply_id, "file_id": file_id,
+            ro.LISTED_UNTIL_OPENED: True,
             "saved_by": user_id, "saved_by_name": user_name, "saved_at": at, "folder_key": folder_key,
             **({"folder_name": folder_name} if folder_name else {}),
+            **({"folder_path": list(folder_path)} if folder_path else {}),
+            **({"replaced_name": replaced_name} if replaced_name else {}),
             **({"replaced_document_id": replaced_document_id} if replaced_document_id else {}),
             **({"old_accepted_values_set_aside": old_accepted_values_set_aside}
                if old_accepted_values_set_aside is not None else {})}
@@ -513,14 +528,19 @@ def parse_time(value: Any) -> datetime | None:
 
 
 def arrivals(loaded: Loaded, settings: Mapping[str, Any] | None, decisions: Mapping[str, Mapping[str, Any]], *,
-             since: datetime | None, dismissed_at: datetime | None) -> list[dict[str, Any]]:
-    """Documents saved or replaced from requests that still have values waiting for a decision, newest first. The banner
-    hides what the user dismissed (``dismissed_at``) and what is not after ``since``; the red dots do not follow it."""
+             since: datetime | None, dismissed_at: datetime | None,
+             opened: frozenset[str] = frozenset()) -> list[dict[str, Any]]:
+    """Documents saved or replaced from requests that the user has not opened, newest first; one saved without the
+    ``listed_until_opened`` mark (before it existed) is listed only while values wait or it is being read. The banner
+    hides what the user dismissed (``dismissed_at``) and what is not after ``since``; the red dots do not follow it.
+    A document the user has opened (``opened``) is no longer new to them."""
 
     folders = folders_of(loaded, settings)
     names = {d.document_id: d.document.get("file_name") for d in [*loaded.docs, *loaded.aside]}
     found: list[tuple[datetime, dict[str, Any]]] = []
     for doc in loaded.docs:
+        if doc.document_id in opened:
+            continue
         origin = ro.origin_of(decisions.get(doc.document_id))
         at = parse_time(origin["saved_at"]) if origin else None
         if origin is None or at is None:
@@ -528,7 +548,9 @@ def arrivals(loaded: Loaded, settings: Mapping[str, Any] | None, decisions: Mapp
         # Just saved and not read yet: it is an arrival already (its values are not known), so the banner appears now.
         still_reading = not doc.records and str(doc.document.get("processing_status") or "").lower() in READING_STATES
         waiting = None if still_reading else (0 if cl.in_summary_block(doc.slots) else cl.tally(doc.records)["to_review"])
-        if waiting == 0 or (since and at <= since) or (dismissed_at and at <= dismissed_at):
+        if waiting == 0 and not ro.listed_until_opened(origin):
+            continue
+        if (since and at <= since) or (dismissed_at and at <= dismissed_at):
             continue
         old_id = origin.get("replaced_document_id")
         found.append((at, {

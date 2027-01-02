@@ -87,7 +87,7 @@ function openThread() {
 }
 
 describe("Reopen on a closed request", () => {
-  it("shows Awaiting client at once, the toast once the server agrees, then the server's status", async () => {
+  it("shows Sent at once, the toast once the server agrees, then the server's status", async () => {
     setDemoReplies(null); // the seeded client reply on this request, written before the reopen
     const saving = deferred();
     const answer = vi.fn((reopenIt: () => void) => saving.promise.then(reopenIt));
@@ -98,14 +98,14 @@ describe("Reopen on a closed request", () => {
     // One click, no dialog: open before the answer, and no toast yet.
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(answer).toHaveBeenCalledTimes(1);
-    expect(rowStatus()).toBe("Awaiting client");
+    expect(rowStatus()).toBe("Sent");
     expect(within(thread()).getByRole("button", { name: "Close request" })).toBeInTheDocument();
     expect(screen.queryByText("Status changed.")).toBeNull();
 
     await act(async () => saving.resolve());
     expect(screen.getByText("Status changed.").closest("[aria-live=polite]")).toBeInTheDocument();
-    // The server's status: the client's reply came before the reopen, so it does not count again.
-    expect(rowStatus()).toBe("Awaiting client");
+    // The server's status is the one from before the close: so it does not count again.
+    expect(rowStatus()).toBe("Response received");
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -119,6 +119,15 @@ describe("Reopen on a closed request", () => {
     expect(t.getByRole("alert")).toHaveTextContent(sentence);
     expect(t.getByRole("button", { name: "Reopen" })).toBeEnabled();
     expect(screen.queryByText("Status changed.")).toBeNull();
+  });
+
+  it("shows why under the request when Reopen was picked from its menu, with the thread closed", async () => {
+    const sentence = "Request 1 can't be reopened just now.";
+    renderReopening(() => Promise.reject(refusal(sentence)));
+    fireEvent.click(screen.getByRole("button", { name: `Actions for ${SCAN}` }));
+    fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Reopen" }));
+    await act(async () => {});
+    expect(within(thread()).getByRole("alert")).toHaveTextContent(sentence);
   });
 
   it.each([
@@ -142,7 +151,7 @@ describe("Reopen on a closed request", () => {
     await act(async () => {});
     expect(screen.getByText("Status changed.")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(rowStatus()).toBe("Awaiting client");
+    expect(rowStatus()).toBe("Response received");
   });
 
   it("offers no Reopen on a withdrawn request, and Raise follow-up nowhere", () => {
@@ -188,37 +197,24 @@ describe("the demo backend's reopen route (requests.md)", () => {
     expect(answer.history.at(-1)).toMatchObject({ kind: "reopened", actorName: "M. Osei" });
   });
 
-  it("refuses with the server's sentences: already open, not sent yet, withdrawn", async () => {
+  it("refuses with the server's sentences (already open, not sent yet), and reopens a withdrawn one", async () => {
     setDemoRequests([seedAsks[0], seedAsks[1], { ...seedAsks[0], id: "ASK-W", state: "withdrawn" }], {});
     expect(await sentence(reopen(seedAsks[0].id))).toEqual({ status: 409, text: "Request 1 is already open." });
     expect(await sentence(reopen(seedAsks[1].id))).toEqual({
       status: 409,
       text: "The request for 'kent_gas_sep_2025.pdf' hasn't been sent yet, so there is nothing to reopen.",
     });
-    expect(await sentence(reopen("ASK-W"))).toEqual({ status: 409, text: "Request 1 is withdrawn and can't be reopened. Add a new request instead." });
+    expect((await reopen("ASK-W")).state).toBe("requested"); // it had been sent
     expect((await sentence(reopen("ASK-NONE"))).status).toBe(404);
   });
 
-  it("works the status out after a reopen: a client reply counts only if written after it", () => {
+  it("a reopen restores the status from before the close", () => {
     setDemoReplies(null); // the seeded client reply (2025-09-16) on ASK-SEED-1
     const status = () => demoTreeRequest("ENG-CASCADE-2025", resolved.id)?.status;
     // Before any reopen the client's reply makes it awaiting review.
     setDemoRequests([seedAsks[0]], {});
     expect(status()).toBe("awaiting_review");
-    // Reopened after that reply: awaiting the client.
-    const reopened = reopenedFrom(resolved);
-    setDemoRequests([reopened], {});
-    expect(status()).toBe("awaiting_client");
-    // A client reply after the reopen counts again.
-    const at = reopened.history.at(-1)!.at;
-    setDemoReplies({
-      replies: {
-        [resolved.id]: [
-          { id: "R-LATER", askId: resolved.id, authorUserId: "c", authorName: "Dana", authorKind: "client", body: "Here it is.",
-            createdAt: new Date(Date.parse(at) + 1000).toISOString(), editedAt: null, deleted: false, deletedAt: null, files: [] },
-        ],
-      },
-    });
+    setDemoRequests([reopenedFrom(resolved)], {});
     expect(status()).toBe("awaiting_review");
   });
 

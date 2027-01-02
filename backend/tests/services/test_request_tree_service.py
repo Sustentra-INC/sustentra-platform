@@ -76,13 +76,13 @@ def test_default_placement_and_stale_categories_fall_to_a_node_of_the_home_tab()
     assert where(source=doc_src("D1")) == {"documents": ["stationary:natural-gas"]}
     assert where(source=doc_src("D2")) == {"documents": ["stationary:general"]}
     assert where(source=doc_src("D3")) == {"documents": ["block:summary"]}
-    assert where(source=doc_src("D4")) == {"documents": ["stationary:general"]}  # on no line: its type's General
-    assert where(source=doc_src("gone")) == {"documents": ["root:documents"]}
+    assert where(source=doc_src("D4")) == {"documents": ["supporting:unassigned"]}  # the tab's Unassigned
+    assert where(source=doc_src("gone")) == {"documents": ["supporting:unassigned"]}
     assert where(source={"origin": "methodology_row", "fieldKey": "reporting_period"}) == {
         "methodology": ["methodology:boundary"]}
     assert where(source={"origin": "methodology_row", "fieldKey": "ghost"}) == {"methodology": ["root:methodology"]}
     stale = {"origin": "methodology_row", "fieldKey": "reporting_period"}
-    assert where(source=stale, category="stationary:ghost") == {"documents": ["root:documents"]}  # not lost
+    assert where(source=stale, category="stationary:ghost") == {"documents": ["supporting:unassigned"]}  # not lost
     assert where(source=stale, category="cat-ffffffffffff") == {"methodology": ["methodology:boundary"]}
 
 

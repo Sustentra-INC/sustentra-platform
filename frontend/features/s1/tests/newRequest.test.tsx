@@ -90,17 +90,19 @@ describe("New request", () => {
     openNew();
     const d = within(dialog());
     expect(d.getByRole("radio", { name: "Supporting documents" })).toBeChecked();
-    expect(category()).toHaveTextContent("Uncategorised");
+    expect(category()).toHaveTextContent("Unassigned supporting evidence");
     expect(d.getByRole("button", { name: /^Request type/ })).toHaveTextContent("Clarify");
     expect(d.getByRole("button", { name: "Add request" })).toBeDisabled();
     fireEvent.click(category());
     const options = screen.getAllByRole("option").map((o) => o.textContent);
     expect(options.slice(0, 4)).toEqual([
       "Summary documents and workbook",
-      "Uncategorised",
       "Scope 1 › Stationary combustion",
       "Scope 1 › Stationary combustion › Natural gas",
+      "Scope 1 › Stationary combustion › Propane",
     ]);
+    // The unidentified documents come last, as on the Supporting documents tab.
+    expect(options.at(-1)).toBe("Unassigned documents");
     expect(options.some((o) => o?.includes("Process emissions"))).toBe(false);
   });
 
@@ -111,7 +113,7 @@ describe("New request", () => {
     openNew();
     expect(category()).toHaveTextContent("Scope 1 › Mobile combustion");
     fireEvent.click(within(dialog()).getByRole("radio", { name: "Methodology review" }));
-    await waitFor(() => expect(category()).toHaveTextContent("Uncategorised"), SOON);
+    await waitFor(() => expect(category()).not.toHaveTextContent("Unassigned"), SOON);
   });
 
   it("adds a not-yet-sent request with the picked node's key, and the tree lists it there", async () => {
@@ -131,16 +133,15 @@ describe("New request", () => {
     expect(screen.queryByRole("dialog", { name: "New request" })).toBeNull();
     const title = await screen.findByRole("button", { name: "Kent Cannery, Oct 2025: the gas bill is missing" }, SOON);
     const row = title.closest("tr")!;
-    expect(row.querySelector(".s1-req-state__label")).toHaveTextContent("Not yet sent");
-    await waitFor(() => expect(screen.getAllByRole("tab")[0]).toHaveTextContent("Supporting documents3 open"), SOON);
-  });
+    expect(row.querySelector(".s1-req-state__label")).toHaveTextContent("Draft");
+      });
 
   it("sends the attachment with the request (DA-2), in live and the demo alike; the page keeps no copy of it", async () => {
     const { attachments, state } = setup();
     await loaded();
     openNew();
     fireEvent.click(within(dialog()).getByRole("radio", { name: "Methodology review" }));
-    await waitFor(() => expect(category()).toHaveTextContent("Uncategorised"), SOON);
+    await waitFor(() => expect(category()).not.toHaveTextContent("Unassigned"), SOON);
     need("Why are process emissions excluded?");
     expect(dialog()).toHaveTextContent("Attachment (optional)");
     const input = dialog().querySelector<HTMLInputElement>('input[type="file"]')!;

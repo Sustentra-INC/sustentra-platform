@@ -269,11 +269,16 @@ async def _place(db: AsyncSession, request: Request, response: Response, engagem
         at = _now()
         by = rs.actor_of(user).name
         set_aside = rfs.document_summary(old, loaded, folders, old_decision)["accepted_values"] if old is not None else 0
+        replaced_name = str(old.document.get("file_name") or "") if old is not None else None
+        path_labels = list(folder.path)
+        if old is not None and created_folder is None:
+            path_labels = rfs.path_of(old.slots, folders, old_decision) or path_labels
         origin = rfs.origin_record(action, ask_id=ask_id, reply_id=reply_id, file_id=str(file["id"]),
                                    user_id=str(user.id), user_name=by, at=at, folder_key=folder.key,
                                    folder_name=created_folder["name"] if created_folder else None,
                                    replaced_document_id=str(old.document_id) if old is not None else None,
-                                   old_accepted_values_set_aside=set_aside if old is not None else None)
+                                   old_accepted_values_set_aside=set_aside if old is not None else None,
+                                   folder_path=path_labels, replaced_name=replaced_name)
         if old is None:  # a save: the person picked this line
             placed_on = {folder.target: {"by": by, "at": at, "picked": True}}
         else:  # a replace: the new document inherits the note of a place a person had put the old one in
@@ -286,12 +291,9 @@ async def _place(db: AsyncSession, request: Request, response: Response, engagem
         await workpaper_item_service.save_item(
             db, org_id=engagement["org_id"], engagement_id=engagement["id"], kind="document", item_key=document_id,
             payload=payload, user_id=user.id)
-        replaced_name = str(old.document.get("file_name") or "") if old is not None else None
-        path_labels = list(folder.path)
-        if old is not None and created_folder is None:
-            path_labels = rfs.path_of(old.slots, folders, old_decision) or path_labels
         await replies.add_system_line(db, engagement, ask_id,
-                                      rfs.system_line(action, path_labels, by, replaced_name), by)
+                                      rfs.system_line(action, path_labels, by, replaced_name), by,
+                                      client_response=bool(file["client_response"]))
         await _audit(db, request, user, FILE_SAVED if action == ro.SAVED else FILE_REPLACED, engagement, {
             "ask_id": ask_id, "reply_id": reply_id, "file_id": str(file["id"]), "document_id": document_id,
             "folder_key": folder.key, **({"replaced_document_id": str(old.document_id)} if old is not None else {}),
@@ -404,6 +406,13 @@ async def _dismissed_at(db: AsyncSession, engagement: dict[str, Any], user: Curr
     return row[0] if row else None
 
 
+async def _opened(db: AsyncSession, engagement: dict[str, Any], user: CurrentUser) -> frozenset[str]:
+    rows = (await db.execute(
+        text("SELECT document_id FROM evidence_arrival_opens WHERE engagement_id = :eid AND user_id = :uid"),
+        {"eid": engagement["id"], "uid": user.id})).all()
+    return frozenset(row[0] for row in rows)
+
+
 @router.get("/engagements/{engagement_id}/evidence/arrivals", response_model=dict[str, Any])
 async def get_arrivals(
     engagement_id: str,
@@ -411,8 +420,9 @@ async def get_arrivals(
     user: CurrentUser = Depends(s1_reader),
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> dict[str, Any]:
-    """Documents saved or replaced from requests that still have values to accept, newest first, without what this user
-    dismissed (``dismissed_at``). The banner follows this list; the red dots in the Evidence tree do not."""
+    """Documents saved or replaced from requests that this user has not opened, newest first, without what they
+    dismissed (``dismissed_at``). ``values_to_accept`` is 0 where there is nothing to accept. ``opened_document_ids`` are the documents that lose their red dot for
+    this user; dismissing the banner does not."""
 
     from backend.app.api.engagements import _visible
 
@@ -424,9 +434,34 @@ async def get_arrivals(
             raise HTTPException(status_code=422, detail="invalid_since")
     _service, loaded, decisions = await _loaded(db, engagement, user)
     dismissed = await _dismissed_at(db, engagement, user)
-    found = rfs.arrivals(loaded, engagement.get("settings"), decisions, since=after, dismissed_at=dismissed)
-    return {"arrivals": found, "count": len(found),
+    opened = await _opened(db, engagement, user)
+    found = rfs.arrivals(loaded, engagement.get("settings"), decisions, since=after, dismissed_at=dismissed,
+                         opened=opened)
+    return {"arrivals": found, "count": len(found), "opened_document_ids": sorted(opened),
             "dismissed_at": rs.stamp(dismissed) if dismissed else None}
+
+
+@router.post("/engagements/{engagement_id}/evidence/arrivals/{document_id}/opened", response_model=dict[str, Any])
+async def open_arrival(
+    engagement_id: str,
+    document_id: str,
+    user: CurrentUser = Depends(s1_reader),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
+) -> dict[str, Any]:
+    """The signed-in user opened a document that came from a request. Only such a document of this engagement is kept;
+    any other id is a 404. A view setting, like the banner's dismissal, and idempotent."""
+
+    from backend.app.api.engagements import _visible
+
+    engagement = await _visible(db, engagement_id, user)
+    _service, loaded, decisions = await _loaded(db, engagement, user)
+    if not any(d.document_id == document_id for d in loaded.docs) or not ro.origin_of(decisions.get(document_id)):
+        raise HTTPException(status_code=404, detail="document_not_found")
+    await db.execute(
+        text("INSERT INTO evidence_arrival_opens (org_id, engagement_id, document_id, user_id) "
+             "VALUES (:org, :eid, :doc, :uid) ON CONFLICT DO NOTHING"),
+        {"org": engagement["org_id"], "eid": engagement["id"], "doc": document_id, "uid": user.id})
+    return {"document_id": document_id}
 
 
 @router.post("/engagements/{engagement_id}/evidence/arrivals/dismiss", response_model=dict[str, Any])

@@ -230,7 +230,7 @@ export function SupportingSchedule({ engagementId, engagement, onSaveAsk, server
             return andThen(onSaveAsk(draft), () => {
               if (!askingOpen(mine)) return;
               setAsking(null);
-              flash("Added to requests · not yet sent");
+              flash("Added to requests");
             });
           }}
         />
@@ -248,20 +248,21 @@ const scheduleName = (line: Pick<NamedLine, "label" | "level2_label">) =>
   line.label.toLowerCase().includes(line.level2_label.toLowerCase()) ? line.label : `${line.label} · ${line.level2_label}`;
 
 /** The line, as the Add to requests window's target (also from the line's calculation panel). */
-export function lineTarget(line: NamedLine, year: string | null, engagement: EngagementConfig): AddToRequestsTarget {
+export function lineTarget(line: NamedLine, year: string | null, engagement: EngagementConfig, category?: string): AddToRequestsTarget {
   const name = scheduleName(line);
   const facility = engagement.facilities.find((f) => f.facilityId === line.facility_id)?.name ?? null;
   const period = year ? `FY ${year}` : null;
   return {
     origin: "calculation_line",
     lineKey: line.key,
+    category,
     itemLabel: name,
     facilityName: facility,
     period,
     headerLine: name,
     defaultType: "clarify",
-    // The title is the person's own sentence; the line, facility and period show under it.
-    prefill: "",
+    // As every Add to requests window: what it is about, then a colon. The request line shows nothing else under it.
+    prefill: `${name}: `,
   };
 }
 

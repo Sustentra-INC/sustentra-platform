@@ -283,7 +283,7 @@ describe("a backend card as printed", () => {
     fireEvent.click(within(card()).getByRole("button", { name: "Request" }));
     // A plain sentence that quotes the value as printed: the file, facility and period are the request's own facts (R1).
     expect(screen.getByRole("textbox")).toHaveValue('Please confirm. We have "182,400 kWh".');
-    expect(document.querySelector(".s1-req-add__facts")?.textContent).toContain("Feb 2025");
+    expect(screen.getByRole("dialog", { name: "Add to requests" })).toHaveTextContent("About");
     fireEvent.click(screen.getByRole("button", { name: "Add to requests" }));
     // The request's own period is the ISO range it always was.
     expect(onSaveAsk).toHaveBeenCalledWith(expect.objectContaining({ period: "2025-02-01 to 2025-02-28", fieldKey: bill()[0].id }));
@@ -328,10 +328,10 @@ describe("a request raised from a backend card, on Coverage & requests", () => {
     render(<Requests />);
     fireEvent.click(screen.getByRole("button", { name: "raise" }));
     expect(screen.getByTestId("saved").textContent).toBe("2025-02-01 to 2025-02-28");
-    const row = screen.getByRole("button", { name: "Electricity consumed · kent_electric_feb_2025.pdf" }).closest("tr") as HTMLElement;
+    const row = screen.getByRole("button", { name: "Actions for Electricity consumed · kent_electric_feb_2025.pdf" }).closest("tr") as HTMLElement;
     expect(row.textContent).not.toContain("2025-02-01");
     // The client's message names the period as a person reads it.
-    fireEvent.click(screen.getByRole("button", { name: /^Send 1 not yet sent/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Send (1)" }));
     const message = (screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement).value;
     expect(message).toContain("(Feb 2025)");
     expect(message).not.toContain("2025-02-01");

@@ -88,7 +88,7 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 - A new mobile calculation line is Company-wide, at a facility or at a typed name, never a vehicle group — `frontend/features/s1/tests/evidenceTree.test.tsx` › "offers Company-wide, the facilities and a typed name for a new mobile line, never vehicle groups"
 - Move and New fuel dialogs — `frontend/features/s1/tests/evidenceTree.test.tsx` › "draws the Move and New fuel dialogs as it always has"
 - Withdraw a document, only after confirming — `frontend/features/s1/tests/withdrawDialog.test.tsx` › "withdraws only after Withdraw is clicked in the window"
-- Documents that arrived from requests are listed while values wait — `frontend/features/s1/tests/supportingArrivals.test.tsx` › "lists a document from a request while values wait, newest first"
+- Documents that arrived from requests are listed until the person opens them, also with nothing to accept — `frontend/features/s1/tests/supportingArrivals.test.tsx` › "hides the banner after Dismiss, not the dots; and keeps listing accepted values nobody has opened"
 - Supporting documents filters (page counts, facility) — no test yet
 - Upload: the file picker offers only what can be read — `frontend/features/s1/tests/uploadDialog.test.tsx` › "lets the file picker offer only what can be read"
 - Upload: the accepted extensions match the upload route — `frontend/features/s1/tests/uploadTypes.test.ts` › "accepts exactly the extensions the upload route accepts"
@@ -168,7 +168,6 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 - Notes on a request, also before it is sent — `frontend/features/s1/tests/requestNotes.test.tsx` › "takes a note on a request not yet sent, too"
 - Reply files: Preview, Download, Save to, Replace — `frontend/features/s1/tests/replyFileActions.test.tsx` › "offers Preview, Download, Save to and Replace on a reply file, and not on the raised-on chip"
 - Requests the page holds are listed when the tree can't be read — `frontend/features/s1/tests/requestsPage.test.tsx` › "says so and lists the requests the page holds, with their status and no folders"
-- "N values waiting for review" on Requests, with Review now — `frontend/features/s1/tests/requestsPage.test.tsx` › "shows the count of values waiting for review, and Review now opens the review"
 - Sidebar badge on Requests: how many await your review — `frontend/features/s1/tests/requestsPage.test.tsx` › "shows how many requests await review, and nothing at 0"
 - A request row says the request, then its document, facility and period, each once; who raised it and when sit in Last activity — `frontend/features/s1/tests/requestsPage.test.tsx` › "names the document, facility and who raised it once each, and the status column is the chip alone"
 - Requests filed on their node, with status and counts — `frontend/features/s1/tests/requestsPage.test.tsx` › "files each request on one node, with its status, counts and the strip's tabCounts"

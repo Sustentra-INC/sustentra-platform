@@ -546,8 +546,8 @@ class _Came:
 
 
 # THE one place that says which replies are the client's answer: what the client wrote, never our own team's messages. A
-# client response our team enters for the client is the client's too, once replies can carry that mark: add it here.
-_BY_THE_CLIENT = "r.author_kind = :client"
+# client response our team enters for the client is the client's too (the system's line about filing its file is not).
+_BY_THE_CLIENT = "(r.author_kind = :client OR (r.client_response AND r.author_kind <> :system))"
 
 
 async def _from_the_client(db: AsyncSession, engagement_id: Any) -> _Came:
@@ -555,7 +555,7 @@ async def _from_the_client(db: AsyncSession, engagement_id: Any) -> _Came:
         text("SELECT r.ask_id, count(*) AS replies, max(r.created_at) AS last, coalesce(sum("
              "(SELECT count(*) FROM request_reply_files f WHERE f.reply_id = r.id)), 0) AS files "
              "FROM request_replies r WHERE r.engagement_id = :eid AND r.deleted_at IS NULL AND NOT r.opening "
-             f"AND {_BY_THE_CLIENT} GROUP BY r.ask_id"), {"eid": engagement_id, "client": request_service.CLIENT})
+             f"AND {_BY_THE_CLIENT} GROUP BY r.ask_id"), {"eid": engagement_id, "client": request_service.CLIENT, "system": replies.SYSTEM})
     return _Came(await replies.activity(db, engagement_id), {
         str(row["ask_id"]): (int(row["replies"]), int(row["files"]), request_service.stamp(row["last"])[:10]) for row in rows.mappings()})
 
@@ -1408,7 +1408,10 @@ async def list_requests(ctx: Context, db: AsyncSession, args: ToolArgs, refs: Co
                  for r in rows if isinstance(r.get("payload"), dict) and r["payload"].get("id")]
     status = args.status.strip().lower()
     if status:
-        summaries = [s for s in summaries if status in (str(s.get("status")), str(s.get("state")))]
+        summaries = [s for s in summaries if status in (
+            str(s.get("status")), str(s.get("state")), request_service.STATUS_LABEL[str(s["status"])].lower())]
+    # The words the screens show, so an answer never names a status the reader cannot find.
+    summaries = [{**s, "status": request_service.STATUS_LABEL[str(s["status"])]} for s in summaries]
     words = [w for w in args.query.casefold().split() if w]
     if words:
         summaries = [s for s in summaries if all(
@@ -1853,8 +1856,8 @@ async def list_request_categories(ctx: Context, db: AsyncSession, args: ToolArgs
     context = await categories_api._context(db, ctx.engagement, ctx.user)
     out = []
     for tab in rts.TABS:
-        tree = rts.build_tree(tab, ctx.engagement.get("settings"), [], context if tab == "documents" else None, {})
-        for node in [*rts.walk(tree["nodes"]), tree["uncategorised"]]:
+        tree = rts.build_tree(tab, ctx.engagement.get("settings"), [], context if tab != "methodology" else None, {})
+        for node in rts.walk(tree["nodes"]):
             out.append({"key": node["key"], "label": clip(node.get("label"), 120), "tab": tab})
     return {"categories": out[:200]}
 

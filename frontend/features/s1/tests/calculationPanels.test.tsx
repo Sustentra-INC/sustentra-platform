@@ -321,13 +321,14 @@ describe("calculation panels in Verification results", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add to request" }));
     const dialog = screen.getByRole("dialog");
     expect(dialog.textContent).toContain("Natural gas");
-    // The title is the person's own sentence: nothing is added until it is written (R1).
-    expect((within(dialog).getByLabelText("What is needed") as HTMLTextAreaElement).value).toBe("");
+    // Starts with the line's name and a colon, as every Add to requests window does.
+    expect((within(dialog).getByLabelText("What is needed") as HTMLTextAreaElement).value).toMatch(/^.+: $/);
     fireEvent.change(within(dialog).getByLabelText("What is needed"), { target: { value: "Please send the March bill." } });
     fireEvent.click(within(dialog).getByRole("button", { name: /^Add to requests?$/ }));
     await waitFor(() => expect(onSaveAsk).toHaveBeenCalledTimes(1));
-    expect(onSaveAsk.mock.calls[0][0]).toMatchObject({ origin: "calculation_line", lineKey: STATIONARY });
-    expect(await screen.findByText("Added to requests · not yet sent")).toBeTruthy();
+    // Filed under the line's fuel on the Verification sub-tab.
+    expect(onSaveAsk.mock.calls[0][0]).toMatchObject({ origin: "calculation_line", lineKey: STATIONARY, category: expect.stringMatching(/^verification:stationary:.+/) });
+    expect(await screen.findByText("Added to requests")).toBeTruthy();
     view.unmount();
     // A role that can only read has no button.
     renderScreen({ onSaveAsk, canDecide: false });

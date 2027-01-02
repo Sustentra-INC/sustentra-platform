@@ -6,14 +6,14 @@
  */
 import { ApiError } from "../../../lib/api";
 import type { CreateRequestBody } from "../api/requests";
-import type { FiledAnswer, PlacementSuggestions, Reply, ReplyFile, ThreadResponse } from "../api/requestThreads";
+import type { FiledAnswer, PlacedFile, PlacementSuggestions, Reply, ReplyFile, ThreadResponse } from "../api/requestThreads";
 import type { EvidenceFolderSetting } from "../api/evidenceTree";
 import { matchScore, replaceCandidates, saveTargets, suggestFolder, suggestReplacement } from "../requests/fileTargets";
 import { ATTACH_MAX_BYTES, ATTACH_TYPES } from "../requests/threads";
 import { fileBlob, keepFile, pdfPageCount } from "../requests/threadFiles";
 import { buildTree } from "./evidenceTree";
 import { engagementNow } from "./linesModel";
-import { demoArrivalsDismissedAt, saveDemoDecision, setDemoArrivalsDismissedAt, setDemoEngagement, setDemoFromRequests } from "./state";
+import { demoArrivalsDismissedAt, demoArrivalsOpened, saveDemoDecision, setDemoArrivalsDismissedAt, setDemoArrivalsOpened, setDemoEngagement, setDemoFromRequests } from "./state";
 import { REQUEST_TYPES, type Ask } from "../types/requests";
 import { DEMO_ACTOR } from "./methodologyData";
 import { demoAsks, demoRequestNodePath, demoTreeRequest } from "./requestsTree";
@@ -48,6 +48,8 @@ interface Placed {
   /** When and by whom (the tree's `fromRequest`); absent on a copy saved before S-08. */
   at?: string;
   by?: string;
+  /** Replace: the name of the document it took the place of. */
+  replacedName?: string;
 }
 let placed: Record<string, Placed> = {};
 
@@ -60,6 +62,7 @@ function publishPlaced(): void {
     out.set(p.answer.document_id, {
       by: p.by ?? DEMO_ACTOR.name, at: p.at ?? new Date(0).toISOString(), action: p.answer.action, askId, replyId, fileId,
       replacedDocumentId: p.answer.replaced_document_id ?? null,
+      listedUntilOpened: true,
       fileName: p.answer.document.file_name ?? file?.name ?? p.answer.document_id, folderPath: p.answer.folder_path, byUserId: DEMO_USER_ID,
     });
   }
@@ -67,8 +70,8 @@ function publishPlaced(): void {
 }
 
 /** The demo's replies, placed files and banner dismissal, for the demo's saved state; read back once on start. */
-export function demoRepliesSnapshot(): { replies: Record<string, Reply[]>; placed: Record<string, Placed>; arrivalsDismissedAt: string | null } {
-  return { replies, placed, arrivalsDismissedAt: demoArrivalsDismissedAt() };
+export function demoRepliesSnapshot(): { replies: Record<string, Reply[]>; placed: Record<string, Placed>; arrivalsDismissedAt: string | null; arrivalsOpened: string[] } {
+  return { replies, placed, arrivalsDismissedAt: demoArrivalsDismissedAt(), arrivalsOpened: demoArrivalsOpened() };
 }
 
 export function setDemoReplies(saved: unknown): void {
@@ -79,13 +82,30 @@ export function setDemoReplies(saved: unknown): void {
   placed = ok && s?.placed && typeof s.placed === "object" ? { ...(s.placed as Record<string, Placed>) } : {};
   const dismissed = ok ? (s as { arrivalsDismissedAt?: unknown }).arrivalsDismissedAt : null;
   setDemoArrivalsDismissedAt(typeof dismissed === "string" ? dismissed : null);
+  const opened = ok ? (s as { arrivalsOpened?: unknown }).arrivalsOpened : null;
+  setDemoArrivalsOpened(Array.isArray(opened) ? (opened as string[]) : []);
   publishPlaced();
 }
 
 /** One request's thread, as the route answers it (synchronous: the demo's screens draw it at once). */
 export function demoThread(engagementId: string, askId: string): ThreadResponse {
   askOf(askId);
-  return { ask: demoTreeRequest(engagementId, askId)!, replies: repliesOf(askId) };
+  const replies = repliesOf(askId).map((r) => ({
+    ...r,
+    files: r.files.map((f) => {
+      const p = placed[`${askId}|${r.id}|${f.id}`];
+      return p ? { ...f, placed: placedFileOf(p) } : f;
+    }),
+  }));
+  return { ask: demoTreeRequest(engagementId, askId)!, replies };
+}
+
+function placedFileOf(p: Placed): PlacedFile {
+  return {
+    action: p.answer.action, documentId: p.answer.document_id, at: p.at ?? new Date(0).toISOString(), by: p.by ?? DEMO_ACTOR.name,
+    folderPath: p.answer.folder_path, replacedName: p.replacedName ?? null,
+    replacedDocumentId: p.answer.replaced_document_id ?? null, setAside: p.answer.old_accepted_values_set_aside ?? 0,
+  };
 }
 
 /** A request's replies, oldest first (deleted ones as tombstones). */
@@ -128,7 +148,7 @@ async function post(engagementId: string, askId: string, form: FormData, key: st
   checkFiles(files);
   const kept = await keepFiles(files);
   const reply: Reply = {
-    id: newId("MSG"), askId, authorUserId: DEMO_USER_ID, authorName: DEMO_ACTOR.name, authorKind: "team",
+    id: newId("MSG"), askId, authorUserId: DEMO_USER_ID, authorName: DEMO_ACTOR.name, authorKind: "team", ...(form.get("clientResponse") === "true" ? { clientResponse: true } : {}),
     body, createdAt: new Date().toISOString(), editedAt: null, deleted: false, deletedAt: null, files: kept,
   };
   replies = { ...replies, [askId]: [...repliesOf(askId), reply] };
@@ -451,7 +471,7 @@ export const requestThreadRoutes: DemoRoute[] = [
         already_saved: false, action: "replaced", folder_key: old!.target, folder_path: path,
         replaced_document_id: old!.documentId, old_accepted_values_set_aside: old!.accepted,
       };
-      placed = { ...placed, [id]: { call, answer, at: new Date().toISOString(), by: DEMO_ACTOR.name } };
+      placed = { ...placed, [id]: { call, answer, at: new Date().toISOString(), by: DEMO_ACTOR.name, replacedName: old!.fileName } };
       publishPlaced();
       systemLine(params.ask, `Replaced ${old!.fileName} by ${DEMO_ACTOR.name}`);
       return answer;
@@ -473,27 +493,23 @@ export const requestThreadRoutes: DemoRoute[] = [
     },
   },
   {
-    // Reopen (requests.md): resolved only, back to requested with its resolution cleared and a reopened event (the
-    // resolved one stays). The same 409 sentences as the server; the demo sends no notifications.
+    // Reopen (requests.md): closed or withdrawn, back to what it was. The same 409 sentences as the server; the demo
+    // sends no notifications.
     method: "POST",
     path: new RegExp(`${ONE}/reopen$`),
     handle: ({ params }) => {
       const ask = askOf(params.ask);
-      if (ask.state !== "resolved") {
+      if (ask.state !== "resolved" && ask.state !== "withdrawn") {
         const name = ask.requestNumber ? `Request ${ask.requestNumber}` : `The request for '${ask.source.itemLabel}'`;
-        const sentence =
-          ask.state === "requested"
-            ? `${name} is already open.`
-            : ask.state === "not_yet_sent"
-              ? `${name} hasn't been sent yet, so there is nothing to reopen.`
-              : `${name} is withdrawn and can't be reopened. Add a new request instead.`;
+        const sentence = ask.state === "requested" ? `${name} is already open.` : `${name} hasn't been sent yet, so there is nothing to reopen.`;
         throw new ApiError(409, sentence, { detail: sentence }, null);
       }
       const at = new Date().toISOString();
       const reopened: Ask = {
         ...ask,
-        state: "requested",
+        state: ask.state === "resolved" || ask.history.some((h) => h.kind === "sent") ? "requested" : "not_yet_sent",
         resolution: null,
+        withdrawReason: null,
         history: [...ask.history, { kind: "reopened", actorName: DEMO_ACTOR.name, actorLogin: DEMO_ACTOR.login, actorUserId: DEMO_USER_ID, at }],
       };
       return reopened;

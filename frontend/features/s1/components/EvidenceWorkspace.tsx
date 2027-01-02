@@ -29,7 +29,7 @@ import { andThen, problemText, settle, useStillOpen, type MaybePromise } from ".
 import type { AskDraft } from "../requests/requestsStore";
 import type { ArrivalsResponse } from "../api/arrivals";
 import { waitingFromRequest, type RequestRows, type TreeDocRow } from "../api/evidenceTree";
-import { ArrivalAction, ArrivalBanner, ArrivalMeta, NewDot, SupersededMeta, valuesText } from "./RequestArrivals";
+import { ArrivalAction, ArrivalBanner, ArrivalMeta, SupersededMeta, valuesText } from "./RequestArrivals";
 import { Dropdown } from "./Dropdown";
 import { useToast } from "./Toast";
 
@@ -128,6 +128,8 @@ interface EvidenceWorkspaceProps {
   arrivals?: ArrivalsResponse | null;
   /** The tree's rows (fromRequest, valuesToAccept) and superseded rows. */
   requestRows?: RequestRows | null;
+  /** Each document's fuel names, from the tree (Add to requests says what a document is about). */
+  fuels?: Map<string, string[]>;
   /** Hides the banner for this user (POST …/evidence/arrivals/dismiss). */
   onDismissArrivals?: () => MaybePromise<void>;
   /** Changes when the server's counts may have changed (an accept, a save from Requests): the tree is read again. */
@@ -164,6 +166,7 @@ export function EvidenceWorkspace({
   onAuditIntent,
   arrivals = null,
   requestRows = null,
+  fuels,
   onDismissArrivals,
   refreshKey = "",
   tree,
@@ -237,7 +240,7 @@ export function EvidenceWorkspace({
   }, [requestRows]);
   const waitingRow = (documentId: string) => {
     const row = requestRows?.rows.get(documentId);
-    return waitingFromRequest(row) ? row : null;
+    return waitingFromRequest(row, arrivals?.opened_document_ids) ? row : null;
   };
   const [dismissing, setDismissing] = useState(false);
   const replacedFile = (documentId: string) => requestRows?.superseded.find((r) => r.supersededBy?.document_id === documentId)?.file_name ?? null;
@@ -424,7 +427,7 @@ export function EvidenceWorkspace({
       // A window opened since is not this one: leave it, and say nothing of it.
       if (!modalDocOpen(mine)) return;
       setModalDoc(null);
-      flash("Added to requests · not yet sent");
+      flash("Added to requests");
     });
   }
 
@@ -668,6 +671,7 @@ export function EvidenceWorkspace({
               engagement={engagement}
               reloadKey={treeReloadKey}
               onOpenExtraction={onOpenExtraction}
+              openedArrivals={arrivals?.opened_document_ids}
               onAddToRequest={(documentId) => {
                 const item = items.find((i) => i.documentId === documentId);
                 if (item) setModalDoc(item);
@@ -716,7 +720,6 @@ export function EvidenceWorkspace({
                       </button>
                       <span className="s1-ws-gr__type">
                         {group.type}
-                        {group.items.some((i) => waitingRow(i.documentId)) ? <NewDot /> : null}
                         {prepared ? <span className="s1-ws-gr__tag">Inventory, not source evidence</span> : null}
                       </span>
                       <span className="s1-ws-gr__n">
@@ -763,6 +766,7 @@ export function EvidenceWorkspace({
                                 <WorkspaceRow
                                   item={item}
                                   arrival={waitingRow(item.documentId)}
+                                  arrivalOpened={arrivals?.opened_document_ids?.includes(item.documentId)}
                                   items={items}
                                   asks={asks}
                                   engagement={engagement}
@@ -824,7 +828,7 @@ export function EvidenceWorkspace({
 
       {modalDoc ? (
         <AddToRequestsModal
-          target={workspaceTarget(modalDoc, engagement.reportingPeriod.start)}
+          target={workspaceTarget(modalDoc, engagement.reportingPeriod.start, fuels?.get(modalDoc.documentId))}
           engagement={engagement}
           onCancel={() => setModalDoc(null)}
           onAdd={submitAsk}
@@ -967,6 +971,7 @@ function WorkspaceRow(props: {
   item: EvidenceItem;
   /** A from-request document with values waiting (W-08): its tree row (fromRequest, valuesToAccept). */
   arrival?: (TreeDocRow & { fromRequest: NonNullable<TreeDocRow["fromRequest"]> }) | null;
+  arrivalOpened?: boolean;
   items: EvidenceItem[];
   asks: Ask[];
   engagement: EngagementConfig;
@@ -1014,7 +1019,7 @@ function WorkspaceRow(props: {
               {item.filename}
             </button>
             <div className="s1-ws-docmeta">
-              {props.arrival ? <ArrivalMeta from={props.arrival.fromRequest} /> : null}
+              {props.arrival ? <ArrivalMeta from={props.arrival.fromRequest} opened={props.arrivalOpened} /> : null}
               {period ? <span>{period}</span> : null}
               {notes.length ? (
                 <button className="s1-chip s1-ws-marker" type="button" onClick={props.onToggleExpand} title={notes[notes.length - 1].text}>
@@ -1077,7 +1082,7 @@ function WorkspaceRow(props: {
 
       {/* Status: processing state, plus amber "Outside period" pill when extracted but dated outside year */}
       <td>
-        {props.arrival ? (
+        {props.arrival && (props.arrival.valuesToAccept ?? 0) > 0 ? (
           <ArrivalAction waiting={props.arrival.valuesToAccept ?? 0} onReview={() => props.onOpenExtraction(item.documentId)} />
         ) : (
           <>
@@ -1395,7 +1400,7 @@ function DocumentMeta({
 
 /* ======================= Add to requests target ======================= */
 
-export function workspaceTarget(item: EvidenceItem, periodStart: string): AddToRequestsTarget {
+export function workspaceTarget(item: EvidenceItem, periodStart: string, fuels: string[] = []): AddToRequestsTarget {
   const facility = facilityLabel(item);
   const period = periodLabel(item);
   const arrival = item.answeredRequestNumber != null ? `Answered request ${item.answeredRequestNumber}` : "Uploaded";
@@ -1408,8 +1413,9 @@ export function workspaceTarget(item: EvidenceItem, periodStart: string): AddToR
     arrival,
     headerLine: `${item.filename} · ${facility} · ${arrival} · ${formatDate(item.uploadedAt)}`,
     defaultType: preselectType(item, periodStart),
-    // The title is the person's own sentence; the file, facility and period show under it.
-    prefill: "",
+    // About: the document, with its fuel, and its facility when it has one.
+    about: [item.filename, fuels.join(", "), item.facilityName].filter(Boolean).join(" · "),
+    prefill: `${item.filename}: `,
   };
 }
 

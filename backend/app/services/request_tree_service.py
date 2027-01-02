@@ -46,8 +46,10 @@ from backend.app.services.request_service import (
     STATUSES,
     WITHDRAWN,
     Activity,
-    status_of,
+    dates_of,
     last_activity_at,
+    sent_to,
+    status_of,
 )
 
 TABS = ("documents", "methodology", "verification")
@@ -59,7 +61,23 @@ USER_KEY = re.compile(r"^cat-[0-9a-f]{12}$")
 KEY_SHAPE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:._\-]{0,199}$")  # the workpaper-item key rule: what a path may carry
 BLOCK_KEY = cl.BLOCK_SUMMARY
 BLOCK_LABEL = "Summary documents and workbook"
-ROOT_LABEL = "Uncategorised"
+# The tab's top level is not a group and has no name: what cannot be placed is listed there with no heading.
+ROOT_LABEL = ""
+# The Supporting documents tab's two Unassigned folders, mirrored on the sub-tab.
+UNASSIGNED_NODES = {cl.BLOCK_UNASSIGNED: "Unassigned documents", cl.SUPPORTING_UNASSIGNED: "Unassigned supporting evidence"}
+# The Methodology review page's section headings; a box of the page hangs under its section, and "Base year and
+# recalculation" is a section of its one box.
+METHODOLOGY_SECTIONS = (
+    ("methodology:section:inventory", "Inventory Boundary",
+     ("boundary", "gases", "scope1", "scope2_location", "scope2_market", "biogenic", "exclusions")),
+    ("methodology:section:methods", "Methods", ("factors_scope1", "factors_scope2", "gwp", "calculation")),
+)
+# Keys requests and user categories were stored under before the sub-tabs mirrored their tabs, and where they show now.
+ALIASES = {
+    "root:documents": cl.SUPPORTING_UNASSIGNED,
+    "methodology:scope2": "methodology:section:inventory",
+    "methodology:factors": "methodology:section:methods",
+}
 OPEN_STATES = frozenset({NOT_YET_SENT, REQUESTED})
 CLOSED_STATES = frozenset({RESOLVED, WITHDRAWN})
 # The category a document type's records belong to, for a document that is on no line (its General).
@@ -154,7 +172,7 @@ def _parent_ok(parent: str, tab: str, by_key: Mapping[str, Mapping[str, Any]]) -
 
     if parent in by_key:
         return by_key[parent]["tab"] == tab and user_depth(by_key[parent], by_key) < MAX_DEPTH
-    return STATIC_KEYS.get(parent) == tab or (tab == "documents" and looks_like_fuel_key(parent))
+    return STATIC_KEYS.get(parent) == tab or _data_dependent_tab(parent) == tab
 
 
 def user_depth(entry: Mapping[str, Any], by_key: Mapping[str, Mapping[str, Any]]) -> int:
@@ -242,9 +260,7 @@ def documents_nodes(lines: Iterable[cl.CalculationLine] | None) -> list[dict[str
     """Block 1, then scope -> emission category -> fuel (the Evidence tree's fuels: those with a line) and the category's
     General, last. ``lines``: the engagement's lines (``Loaded.lines``); None: no fuels (a tree of the fixed nodes only)."""
 
-    fuels: dict[str, dict[str, str]] = {}
-    for line in lines or ():
-        fuels.setdefault(line.category, {}).setdefault(line.level2, line.level2_label)
+    fuels = _fuels(lines)
     nodes = [_node(BLOCK_KEY, BLOCK_LABEL)]
     for scope, scope_label in cl.SCOPES:
         scope_node = _node(scope_key(scope), scope_label)
@@ -253,24 +269,47 @@ def documents_nodes(lines: Iterable[cl.CalculationLine] | None) -> list[dict[str
                 continue
             category_node = _node(category, label)
             category_node["children"] = [
-                *(_node(fuel_key(category, level2), name) for level2, name in fuels.get(category, {}).items()
-                  if level2 != "general"),  # a fuel stored under that name before it was reserved: the folder wins
+                *(_node(fuel_key(category, level2), name) for level2, name in fuels.get(category, {}).items()),
                 _node(cl.general_target(category), cl.GENERAL_LABEL, "general")]
             scope_node["children"].append(category_node)
         nodes.append(scope_node)
+    # As on the Supporting documents tab: the supporting folder closes the evidence, the unidentified documents follow.
+    nodes += [_node(key, UNASSIGNED_NODES[key]) for key in (cl.SUPPORTING_UNASSIGNED, cl.BLOCK_UNASSIGNED)]
     return nodes
 
 
+def _fuels(lines: Iterable[cl.CalculationLine] | None) -> dict[str, dict[str, str]]:
+    """category -> {fuel id: label} of the fuels that have a line ("general" is the folder's name, never a fuel)."""
+
+    fuels: dict[str, dict[str, str]] = {}
+    for line in lines or ():
+        if line.level2 != "general":
+            fuels.setdefault(line.category, {}).setdefault(line.level2, line.level2_label)
+    return fuels
+
+
 def methodology_nodes() -> list[dict[str, Any]]:
-    return [_node(methodology_key(group), label) for group, label in methodology_review.GROUPS]
+    nodes = []
+    for key, label, boxes in METHODOLOGY_SECTIONS:
+        section = _node(key, label)
+        section["children"] = [_node(methodology_key(box), methodology_review.BOX_LABELS[box]) for box in boxes]
+        nodes.append(section)
+    nodes.append(_node(methodology_key("base_year"), methodology_review.BOX_LABELS["base_year"]))
+    return nodes
 
 
-def verification_nodes() -> list[dict[str, Any]]:
+def verification_nodes(lines: Iterable[cl.CalculationLine] | None = None) -> list[dict[str, Any]]:
+    fuels = _fuels(lines)
     nodes = []
     for scope, scope_label in cl.SCOPES:
         scope_node = _node(verification_scope_key(scope), scope_label)
-        scope_node["children"] = [_node(verification_key(category), label)
-                                  for category, label, owner in cl.CATEGORIES if owner == scope]
+        for category, label, owner in cl.CATEGORIES:
+            if owner != scope:
+                continue
+            category_node = _node(verification_key(category), label)
+            category_node["children"] = [_node(verification_key(fuel_key(category, level2)), name)
+                                         for level2, name in fuels.get(category, {}).items()]
+            scope_node["children"].append(category_node)
         nodes.append(scope_node)
     return nodes
 
@@ -280,7 +319,7 @@ def system_nodes(tab: str, lines: Iterable[cl.CalculationLine] | None = None) ->
         return documents_nodes(lines)
     if tab == "methodology":
         return methodology_nodes()
-    return verification_nodes()
+    return verification_nodes(lines)
 
 
 def walk(nodes: Iterable[Mapping[str, Any]]) -> Iterable[Mapping[str, Any]]:
@@ -298,6 +337,8 @@ def static_system_keys() -> dict[str, str]:
         out[root_key(tab)] = tab
         for node in walk(system_nodes(tab)):
             out[node["key"]] = tab
+    for old, new in ALIASES.items():
+        out.setdefault(old, out[new])
     return out
 
 
@@ -312,26 +353,36 @@ def looks_like_fuel_key(key: str) -> bool:
     return category in cl.CATEGORY_LABEL and bool(fuel) and key not in STATIC_KEYS
 
 
+def looks_like_verification_fuel_key(key: str) -> bool:
+    return key.startswith("verification:") and looks_like_fuel_key(key.removeprefix("verification:"))
+
+
+def _data_dependent_tab(key: str) -> str | None:
+    """The tab of a fuel node (it exists only where the engagement has the fuel), None for anything else."""
+
+    if looks_like_verification_fuel_key(key):
+        return "verification"
+    return "documents" if looks_like_fuel_key(key) else None
+
+
 # --- where a request goes by default -------------------------------------------------------------
-def methodology_group_of(field_id: Any) -> str | None:
-    """The Methodology section a row belongs to, None for an id that is not a row of the review."""
+def methodology_node_of(field_id: Any) -> str | None:
+    """The Methodology node of a request on a box or a row of the review: the box it sits in. None for an id that is
+    neither."""
 
     if not isinstance(field_id, str):
         return None
     if field_id == methodology_review.BOX_REQUEST_PREFIX + methodology_review.LEGACY_BOX:
-        return methodology_review.LEGACY_BOX  # a request filed on the old combined factors box stays on its group
-    box = methodology_review.box_of_request_key(field_id)
-    if box is not None:  # a request on a whole box goes to the node of the box's group
-        return methodology_review.BOX_GROUP.get(box, box)
-    field = methodology_review.catalog_field(field_id) or methodology_review.row_field(field_id)
-    return str(field["group"]) if field else None
+        return ALIASES["methodology:factors"]  # filed on the old combined factors box, now two boxes under Methods
+    box = methodology_review.box_of_request_key(field_id) or methodology_review.box_of_field(field_id)
+    return methodology_key(box) if box in methodology_review.BOX_LABELS else None
 
 
 def document_default(slots: Iterable[Any], canonical_type_id: str | None, lines_by_key: Mapping[str, cl.CalculationLine],
                      ) -> str | None:
-    """The documents-tab node of a document: the fuel of the line it is filed on, else its General, else Block 1; a
-    document on none of these (unassigned) goes to the General of the category its type belongs to; None for a type no
-    category reads."""
+    """The documents-tab node of a document: the fuel of the line it is filed on, else its General, else Block 1, else
+    the Unassigned folder it sits in; a document on none of these goes to the General of the category its type belongs
+    to; None for a type no category reads."""
 
     targets = [s.target for s in slots]
     for target in targets:
@@ -343,6 +394,9 @@ def document_default(slots: Iterable[Any], canonical_type_id: str | None, lines_
             return target
     if cl.BLOCK_SUMMARY in targets:
         return BLOCK_KEY
+    for target in targets:
+        if target in UNASSIGNED_NODES:
+            return target
     category = FAMILY_CATEGORY.get(cl.record_family(canonical_type_id) or "")
     return cl.general_target(category) if category else None
 
@@ -379,8 +433,11 @@ def default_key(ask: Mapping[str, Any], context: DocumentContext | None) -> str:
     tab = default_tab(ask)
     source = source_of(ask)
     if tab == "methodology":
-        group = methodology_group_of(source.get("fieldKey"))
-        return methodology_key(group) if group else root_key(tab)
+        return methodology_node_of(source.get("fieldKey")) or root_key(tab)
+    # A request made on a calculation line sits on that line's fuel, whether or not it names a document.
+    line = context.lines_by_key.get(str(source.get("lineKey"))) if context is not None else None
+    if line is not None and line.level2 != "general":
+        return fuel_key(line.category, line.level2)
     doc = context.docs.get(str(source.get("documentId"))) if context is not None and source.get("documentId") else None
     if doc is None or context is None:
         return root_key(tab)
@@ -395,7 +452,7 @@ def tab_of_key(key: str, user_tabs: Mapping[str, str]) -> str | None:
         return user_tabs[key]
     if key in STATIC_KEYS:
         return STATIC_KEYS[key]
-    return "documents" if looks_like_fuel_key(key) else None
+    return _data_dependent_tab(key)
 
 
 def key_of(ask: Mapping[str, Any]) -> str | None:
@@ -405,9 +462,10 @@ def key_of(ask: Mapping[str, Any]) -> str | None:
 
 # --- the tree ----------------------------------------------------------------------------------
 def request_summary(ask: Mapping[str, Any], key: str | None, context: DocumentContext | None,
-                    activity: Activity | None = None) -> dict[str, Any]:
+                    activity: Activity | None = None, names: Mapping[str, str] | None = None) -> dict[str, Any]:
     """One request as the list and the thread show it. ``activity`` (BE-6) is its replies' summary: ``status``,
-    ``replyCount``, ``fileCount``, ``lastActivityAt``, ``lastReplyKind`` and ``hasNewClientFile`` come from it."""
+    ``replyCount``, ``fileCount``, ``lastActivityAt``, ``lastReplyKind``, ``hasNewClientFile`` and the dates come from
+    it. ``names``: the Setup contacts' names by id, for ``sentTo``."""
 
     source = source_of(ask)
     number = ask.get("requestNumber")
@@ -428,6 +486,8 @@ def request_summary(ask: Mapping[str, Any], key: str | None, context: DocumentCo
         "requestNumber": number if isinstance(number, int) and not isinstance(number, bool) else None,
         "category": key,
         "status": status_of(ask, act),
+        "sentTo": sent_to(ask, names),
+        **dates_of(ask, act),
         "replyCount": act.reply_count,
         "fileCount": act.file_count,
         "lastActivityAt": last_activity_at(ask, act),
@@ -437,7 +497,7 @@ def request_summary(ask: Mapping[str, Any], key: str | None, context: DocumentCo
 
 
 def status_counts(summaries: Iterable[Mapping[str, Any]]) -> dict[str, int]:
-    """``{all, draft, awaiting_client, awaiting_review, closed}`` over request summaries."""
+    """``{all, draft, awaiting_client, awaiting_review, closed, withdrawn}`` over request summaries."""
 
     counts = {"all": 0, **{status: 0 for status in STATUSES}}
     for summary in summaries:
@@ -472,19 +532,24 @@ def place(ask: Mapping[str, Any], tab: str, by_key: Mapping[str, Any], user_tabs
     category that is unknown or stale falls to the default (when that is on this tab), else to the tab's root."""
 
     filed = key_of(ask)
+    filed = ALIASES.get(filed, filed) if filed is not None else None
     if filed is not None and filed in by_key:
         return filed
     if home_tab(ask, user_tabs) != tab:
         return None
     key = default_key(ask, context) if default_tab(ask) == tab else root_key(tab)
-    return key if key in by_key else root_key(tab)
+    if ALIASES.get(key, key) in by_key:
+        return ALIASES.get(key, key)
+    return ALIASES.get(root_key(tab), root_key(tab))
 
 
 def build_tree(tab: str, settings: Mapping[str, Any] | None, asks: Iterable[Mapping[str, Any]],
                context: DocumentContext | None = None,
-               activity: Mapping[str, Activity] | None = None) -> dict[str, Any]:
+               activity: Mapping[str, Activity] | None = None,
+               names: Mapping[str, str] | None = None) -> dict[str, Any]:
     """The tree of one sub-tab: its nodes (system, then the user's), each with its requests and its counts, and the
-    root ("Uncategorised"). A node's ``openCount`` / ``closedCount`` include everything under it; ``requests`` are the
+    root (``uncategorised``: the Methodology and Verification requests no node takes; always empty on Supporting
+    documents, whose unplaced requests are in its Unassigned folder). A node's ``openCount`` / ``closedCount`` include everything under it; ``requests`` are the
     requests filed on the node itself. ``context`` is required for ``documents`` (without it that tab has no fuels and
     every request falls to the root). ``activity`` is each request's replies' summary by id (BE-6): every request then
     carries its status, reply and file counts and last activity, every node and the tab ``statusCounts``, and ``tabCounts``
@@ -510,6 +575,7 @@ def build_tree(tab: str, settings: Mapping[str, Any] | None, asks: Iterable[Mapp
         user = _node(entry["key"], entry["label"], "user", depth=user_depth(entry, by_user))
         by_key[entry["key"]] = user
         parent_key = entry.get("parent")
+        parent_key = ALIASES.get(parent_key, parent_key) if isinstance(parent_key, str) else None
         parent = by_key.get(parent_key) if isinstance(parent_key, str) else None
         (nodes if parent is None else parent["children"]).append(user)  # a parent that is gone: the top level
     root = _node(root_key(tab), ROOT_LABEL)
@@ -518,7 +584,8 @@ def build_tree(tab: str, settings: Mapping[str, Any] | None, asks: Iterable[Mapp
     for ask in asks:
         key = place(ask, tab, by_key, user_tabs, context)
         if key is not None:
-            by_key[key]["requests"].append(request_summary(ask, key, context, activity.get(str(ask.get("id")))))
+            by_key[key]["requests"].append(
+                request_summary(ask, key, context, activity.get(str(ask.get("id"))), names))
 
     for node in by_key.values():
         node["requests"].sort(key=lambda r: (str(r["raisedAt"] or ""), str(r["id"])))
@@ -589,11 +656,12 @@ def known_system_tab(key: str, settings: Mapping[str, Any] | None) -> str | None
 
     if key in STATIC_KEYS:
         return STATIC_KEYS[key]
-    if looks_like_fuel_key(key):
-        category, _, fuel = key.partition(":")
+    tab = _data_dependent_tab(key)
+    if tab is not None:
+        category, _, fuel = key.removeprefix("verification:").partition(":")
         ids = catalog_fuel_ids(category, settings)
         if FUEL_ID.match(fuel) and fuel != "general" and (ids is None or fuel in ids):
-            return "documents"
+            return tab
     return None
 
 

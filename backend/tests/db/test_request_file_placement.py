@@ -20,6 +20,7 @@ from backend.app.api import documents as documents_api
 from backend.app.api import evidence_tree as tree_api
 from backend.app.core.config import get_settings
 from backend.app.services import request_file_read as reading
+from backend.app.services import request_file_service, request_origin
 from backend.app.services.evidence_tree_service import EvidenceTreeService
 from backend.tests.db.test_engagements import BASE, ORG_A, _admin, call, create  # noqa: F401
 from backend.tests.db.test_evidence_actions import (  # noqa: F401 - `seeded` is an autouse fixture
@@ -29,6 +30,7 @@ from backend.tests.db.test_evidence_actions import (  # noqa: F401 - `seeded` is
     seeded,
 )
 from backend.tests.db.test_request_replies import (  # noqa: F401 - `uploads` is an autouse fixture
+    _multipart,
     PDF,
     add_member,
     pdf_file,
@@ -132,8 +134,9 @@ def raise_request(engagement: str, ask_id: str = "ASK-1", category: str | None =
     assert call("POST", f"{BASE}/{engagement}/requests/send", token, {"askIds": [ask_id]}).status_code == 200
 
 
-def reply_file(engagement: str, ask_id: str = "ASK-1", name: str = "modesto_gas_aug_2025.pdf") -> tuple[dict, str]:
-    made = post_reply(engagement, ask_id, files=[pdf_file(name)])
+def reply_file(engagement: str, ask_id: str = "ASK-1", name: str = "modesto_gas_aug_2025.pdf",
+               data: bytes = PDF) -> tuple[dict, str]:
+    made = post_reply(engagement, ask_id, files=[pdf_file(name, data)])
     assert made.status_code == 201, made.text
     reply = made.json()
     return reply, reply["files"][0]["id"]
@@ -659,11 +662,93 @@ def test_arrivals_dots_dismissal_per_user_and_clearing_after_accept(world: FakeS
     assert kent_line(tree(engagement))["pendingFromRequests"] == waiting  # the dots stay
     assert call("POST", f"{BASE}/{engagement}/evidence/arrivals/dismiss", "b_member").status_code == 404
     assert audit("evidence_arrivals_dismissed")
-    # accepted values clear the dot and the arrival
+    # opening the document is the user's own too: it leaves their banner and is listed as opened
+    url_opened = f"{BASE}/{engagement}/evidence/arrivals/{new_id}/opened"
+    assert call("POST", f"{BASE}/{engagement}/evidence/arrivals/D0/opened", "a_member").status_code == 404
+    assert call("POST", url_opened, "b_member").status_code == 404
+    assert call("POST", url_opened, "a_member").status_code == 200
+    assert call("POST", url_opened, "a_member").status_code == 200  # a repeat
+    assert tree(engagement, tail="evidence/arrivals")["opened_document_ids"] == [new_id]
+    # accepted values clear the dot; the opened document stays out of the banner
     give_values(world, new_id, engagement, "accepted")
     cleared = tree(engagement)
     assert kent_line(cleared)["pendingFromRequests"] == 0 and cleared["facilities"][0]["pendingFromRequests"] == 0
     assert tree(engagement, tail="evidence/arrivals")["arrivals"] == []
+
+
+def test_arrivals_list_every_document_until_this_user_opens_it_with_or_without_values(world: FakeStore) -> None:
+    engagement = engagement_with_gas(world)
+    raise_request(engagement)
+    saved: dict[str, str] = {}
+    for name, body in (("photo", {"folder_key": GAS_KENT}), ("summary", {"folder_key": "block:summary"}),
+                       ("values", {"folder_key": GAS_KENT}), ("accepted", {"folder_key": GAS_KENT}),
+                       ("gone", {"folder_key": GAS_KENT})):
+        reply, file_id = reply_file(engagement, name=f"{name}.pdf", data=PDF + name.encode())  # not exact copies
+        made = save(engagement, reply, file_id, body)
+        assert made.status_code == 201, made.text
+        saved[name] = made.json()["document_id"]
+    reply, file_id = reply_file(engagement, name="newer.pdf", data=PDF + b"newer")
+    saved["newer"] = replace(engagement, reply, file_id, "D0").json()["document_id"]
+
+    def unread(document_id: str) -> None:  # the read stopped: no values at all
+        world.documents[:] = [d for d in world.documents if d["document_id"] != document_id]
+        world.add_document(document_id, "CT-S1-FUELQTY", [], engagement_id=engagement, org_id=str(ORG_A), decision=None)
+        world.documents[-1]["processing_status"] = "failed"
+
+    unread(saved["photo"])
+    give_values(world, saved["summary"], engagement, None)  # reference only, by where it sits
+    for name in ("values", "gone", "newer"):
+        give_values(world, saved[name], engagement, None)
+    give_values(world, saved["accepted"], engagement, "accepted")
+
+    def listed(token: str = "a_member") -> dict[str, Any]:
+        found = tree(engagement, token, tail="evidence/arrivals")
+        assert found["count"] == len(found["arrivals"])
+        return {a["document_id"]: a["values_to_accept"] for a in found["arrivals"]}
+
+    waiting = len(_gas(plant="Kent Cannery"))
+    everything = {saved["photo"]: 0, saved["summary"]: 0, saved["values"]: waiting, saved["accepted"]: 0,
+                  saved["gone"]: waiting, saved["newer"]: waiting}
+    assert listed() == everything
+    withdrawn = call("PUT", f"{BASE}/{engagement}/workpaper-items/document/{saved['gone']}", "a_member",
+                     {"payload": {"documentId": saved["gone"], "disposition": "withdrawn"}})
+    assert withdrawn.status_code == 200, withdrawn.text
+    del everything[saved["gone"]]
+    assert listed() == everything
+
+    def open_it(document_id: str) -> None:
+        answer = call("POST", f"{BASE}/{engagement}/evidence/arrivals/{document_id}/opened", "a_member")
+        assert answer.status_code == 200, answer.text
+
+    open_it(saved["photo"])  # a document that could not be read can be opened, and then leaves
+    open_it(saved["summary"])
+    del everything[saved["photo"]], everything[saved["summary"]]
+    assert listed() == everything
+    assert call("POST", f"{BASE}/{engagement}/evidence/arrivals/dismiss", "a_member").status_code == 200
+    assert listed() == {}
+    assert set(tree(engagement, tail="evidence/arrivals")["opened_document_ids"]) == {saved["photo"], saved["summary"]}
+
+
+def test_a_document_saved_before_the_mark_is_listed_only_while_its_values_wait(world: FakeStore, second_member: None) -> None:
+    engagement = engagement_with_gas(world)
+    raise_request(engagement)
+    saved: dict[str, str] = {}
+    for name in ("old_done", "old_waiting", "new_done"):
+        reply, file_id = reply_file(engagement, name=f"{name}.pdf", data=PDF + name.encode())
+        saved[name] = save(engagement, reply, file_id, {"folder_key": GAS_KENT}).json()["document_id"]
+    for name, decision in (("old_done", "accepted"), ("old_waiting", None), ("new_done", "accepted")):
+        give_values(world, saved[name], engagement, decision)
+    for name in ("old_done", "old_waiting"):  # as a file saved before the deploy left it
+        asyncio.run(_admin("UPDATE workpaper_items SET payload = payload #- '{origin,listed_until_opened}' "
+                           "WHERE engagement_id = $1::uuid AND item_key = $2", engagement, saved[name]))
+
+    add_member(engagement)  # joins after the files arrived: the same rule
+    for token in ("a_member", "a_member_2"):
+        found = tree(engagement, token, tail="evidence/arrivals")["arrivals"]
+        assert {a["document_id"] for a in found} == {saved["old_waiting"], saved["new_done"]}
+    rows_of = {d["document_id"]: d["fromRequest"] for d in kent_line(tree(engagement))["documents"] if d["fromRequest"]}
+    assert {i: r["listedUntilOpened"] for i, r in rows_of.items()} == {
+        saved["old_done"]: False, saved["old_waiting"]: False, saved["new_done"]: True}
 
 
 def test_a_replace_arrival_names_the_document_it_replaced(world: FakeStore) -> None:
@@ -744,7 +829,8 @@ def test_a_member_who_is_not_on_the_engagement_gets_404_everywhere_until_added(w
              ("GET", f"{BASE}/{engagement}/evidence/arrivals", None)]
     writes = [("POST", url(engagement, reply, file_id, "save"), {"folder_key": GAS_KENT}),
               ("POST", url(engagement, reply, file_id, "replace"), {"document_id": "D0"}),
-              ("POST", f"{BASE}/{engagement}/evidence/arrivals/dismiss", None)]
+              ("POST", f"{BASE}/{engagement}/evidence/arrivals/dismiss", None),
+              ("POST", f"{BASE}/{engagement}/evidence/arrivals/D0/opened", None)]
     for method, path, body in [*reads, *writes]:
         refused = call(method, path, "a_member_2", body)
         assert refused.status_code == 404, (path, refused.text)
@@ -754,3 +840,58 @@ def test_a_member_who_is_not_on_the_engagement_gets_404_everywhere_until_added(w
         assert call(method, path, "a_member_2", body).status_code == 200, path
     assert call("POST", f"{BASE}/{engagement}/evidence/arrivals/dismiss", "a_member_2").status_code == 200
     assert call("POST", url(engagement, reply, file_id, "save"), "a_member_2", {"folder_key": GAS_KENT}).status_code == 201
+
+
+def test_the_line_about_saving_a_client_responses_file_is_not_for_the_client(world: FakeStore) -> None:
+    engagement = engagement_with_gas(world)
+    raise_request(engagement)
+    added = asyncio.run(_multipart("POST", f"{BASE}/{engagement}/requests/ASK-1/replies", "a_member",
+                                   {"body": "Sent by post.", "clientResponse": "true"}, [pdf_file("post.pdf")], None))
+    assert added.status_code == 201, added.text
+    reply = added.json()
+    saved = save(engagement, reply, reply["files"][0]["id"], {"folder_key": GAS_KENT})
+    assert saved.status_code == 201, saved.text
+    lines = asyncio.run(_admin("SELECT client_response FROM request_replies WHERE author_kind = 'system'"))
+    assert [line["client_response"] for line in lines] == [True]
+
+
+def test_the_thread_says_which_file_is_already_placed(world: FakeStore) -> None:
+    """After a reload and for anyone else, by the file's id: of two files with one name only the placed one says so."""
+
+    engagement = engagement_with_gas(world)
+    raise_request(engagement)
+    first, first_id = reply_file(engagement, data=PDF)
+    second, second_id = reply_file(engagement, data=PDF + b"\n%second")
+
+    def files() -> dict[str, dict]:
+        thread = call("GET", f"{BASE}/{engagement}/requests/ASK-1/thread", "a_member")
+        assert thread.status_code == 200, thread.text
+        return {f["id"]: f for r in thread.json()["replies"] for f in r["files"]}
+
+    assert "placed" not in files()[first_id] and "placed" not in files()[second_id]
+    saved = save(engagement, first, first_id, {"folder_key": GAS_KENT})
+    assert saved.status_code == 201, saved.text
+    found = files()
+    assert "placed" not in found[second_id]
+    placed = found[first_id]["placed"]
+    assert (placed["action"], placed["documentId"]) == ("saved", saved.json()["document_id"])
+    assert placed["folderPath"] == saved.json()["folder_path"]
+    assert (placed["replacedName"], placed["replacedDocumentId"], placed["setAside"]) == (None, None, 0)
+
+    replaced = replace(engagement, second, second_id, saved.json()["document_id"])
+    assert replaced.status_code == 201, replaced.text
+    placed = files()[second_id]["placed"]
+    assert (placed["action"], placed["replacedName"]) == ("replaced", "modesto_gas_aug_2025.pdf")
+    assert placed["replacedDocumentId"] == saved.json()["document_id"]
+
+
+def test_a_file_placed_before_the_path_was_kept_still_names_its_block() -> None:
+    def origin(file_id: str, key: str) -> dict:
+        return {"origin": {"kind": "request_reply", "action": "saved", "ask_id": "ASK-1", "reply_id": "r", "file_id": file_id,
+                           "saved_at": "2026-12-01T00:00:00+00:00", "folder_key": key}}
+
+    found = request_origin.placed_files(
+        {"d1": origin("summary", "block:summary"), "d2": origin("own", "folder:fld-1"),
+         "d3": origin("line", "stationary:natural-gas")}, request_file_service.block_of)
+    assert found["summary"]["folderPath"] == found["own"]["folderPath"] == ["Summary documents and workbook"]
+    assert found["line"]["folderPath"] == []

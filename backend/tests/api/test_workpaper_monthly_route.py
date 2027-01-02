@@ -64,6 +64,11 @@ def exporting(monkeypatch: pytest.MonkeyPatch, wired: FakeStore) -> FakeStore:  
     monkeypatch.setattr(recalculation_api.comment_service, "box_note_counts", no_notes)
     monkeypatch.setattr(recalculation_api.calc_line_review, "current", no_line_decisions)
     monkeypatch.setattr(recalculation_api.workpaper_item_service, "list_items", no_items)
+
+    async def no_replies(db, engagement_id):  # noqa: ANN001, ANN202 - the export's request statuses
+        return {}
+
+    monkeypatch.setattr(recalculation_api.request_reply_service, "activity", no_replies)
     return wired
 
 

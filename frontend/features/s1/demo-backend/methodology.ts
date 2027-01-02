@@ -646,7 +646,7 @@ export function demoMethodologyGroups(engagementId: string): { groups: { group: 
   const shown = state.defs.filter((d) => ids.has(d.fieldId));
   return {
     groups: GROUPS.filter(([g]) => shown.some((d) => d.group === g)).map(([group, label]) => ({ group, label })),
-    groupOf: new Map(state.defs.map((d) => [d.fieldId, d.group])),
+    groupOf: new Map(state.defs.map((d) => [d.fieldId, boxOf(d)])),
   };
 }
 

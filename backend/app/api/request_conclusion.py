@@ -57,7 +57,7 @@ async def conclude_request(
         closed = conclusions.conclude(
             ask, outcome=body.outcome, corrected=body.corrected, material=body.material, reason=body.reason,
             drafted_by_ai=body.reasonDraftedByAi, actor=rs.actor_of(user), at=requests_api._now())
-    saved = await requests_api._save(db, engagement, ask_id, closed, user)
+    saved = await requests_api._save(db, engagement, ask_id, closed, user, status_only=True)
     await requests_api._audit(db, request, user, engagement, "request_resolved", {
         "ask_id": ask_id, "request_number": rs.request_number(closed),
         "result": closed["conclusion"]["result"], "reason_drafted_by_ai": body.reasonDraftedByAi})

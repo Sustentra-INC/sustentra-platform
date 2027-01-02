@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta, tzinfo
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -129,7 +130,8 @@ def test_categories_user_made_general_and_unknown() -> None:
     assert categories.of({"category": "stationary:general"})["label"] == "Stationary combustion"
     assert categories.of({"category": "methodology:boundary", "source": {"origin": "methodology_row"}})["key"] \
         == "methodology:boundary"
-    assert categories.of({"category": "cat-ffffffffffff"}) == {"key": "root:documents", "label": "Uncategorised"}
+    assert categories.of({"category": "cat-ffffffffffff"}) == {
+        "key": "supporting:unassigned", "label": "Unassigned supporting evidence"}
     assert not lists.needs_documents([{"category": "cat-0123456789ab"}, {"category": "block:summary"}], settings)
     assert lists.needs_documents([{"source": {"documentId": "document::1"}}], settings)
     assert lists.needs_documents([{"category": "stationary:natural-gas"}], settings)
@@ -189,3 +191,15 @@ def test_the_list_uses_the_viewers_zone() -> None:
     built = lists.build_list([("ASK-1", body)], {}, lists.Categories(None, None), date(2027, 1, 3), CHICAGO)
     assert (built["items"][0]["followUpOn"], built["items"][0]["followUpDue"]) == ("2027-01-03", True)
     assert built["counts"]["review"] == 1
+
+
+@pytest.mark.parametrize("extra", [
+    {"category": "verification:stationary:natural_gas"},  # raised on a calculation line in Verification
+    {},  # raised on the line's page: no stored category, no document
+])
+def test_a_calculation_line_request_reads_the_evidence_data_for_its_category(extra: dict[str, Any]) -> None:
+    one = {**ask("calculation_line"), "source": {"origin": "calculation_line", "lineKey": "line-1"}, **extra}
+    assert lists.needs_documents([one], {}) is True
+    line = SimpleNamespace(key="line-1", category="stationary", level2="natural_gas", level2_label="Natural gas")
+    found = lists.Categories({}, rts.DocumentContext(lines=[line], docs={})).of(one)  # type: ignore[list-item]
+    assert found == {"key": extra.get("category", "stationary:natural_gas"), "label": "Natural gas"}

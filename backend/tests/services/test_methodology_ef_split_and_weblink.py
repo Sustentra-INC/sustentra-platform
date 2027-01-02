@@ -58,9 +58,10 @@ def test_an_accept_made_on_the_old_box_is_read_into_the_scope_box_that_holds_its
 def test_the_old_box_key_still_reads_in_the_activity_log_and_the_request_tree() -> None:
     assert activity_log._legacy_box_label("factors") == "Emission factors source"
     assert activity_log._legacy_box_label("gwp") is None
-    assert tree.methodology_group_of("box:factors") == "factors"  # a request filed before the split stays on its group
-    assert tree.methodology_group_of("box:factors_scope1") == "factors"
-    assert tree.methodology_group_of("box:gwp") == "gwp"
+    # a request filed before the split sits on the Methods section, above both factor boxes
+    assert tree.methodology_node_of("box:factors") == "methodology:section:methods"
+    assert tree.methodology_node_of("box:factors_scope1") == "methodology:factors_scope1"
+    assert tree.methodology_node_of("box:gwp") == "methodology:gwp"
 
 
 # --- Process-specific calculations: free text + weblink -----------------------------------------------------------------

@@ -58,7 +58,7 @@ describe("coverage checks are hidden (SHOW_COVERAGE is false)", () => {
     expect(screen.queryByRole("button", { name: /Missing/ })).toBeNull();
     expect(document.querySelector(".s1-cr-checks, .s1-cr-rule")).toBeNull();
     for (const ask of seedAsks.filter((a) => a.state !== "withdrawn")) {
-      expect(screen.getByRole("button", { name: ask.source.itemLabel })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: `Actions for ${ask.source.itemLabel}` })).toBeInTheDocument();
     }
   });
 
