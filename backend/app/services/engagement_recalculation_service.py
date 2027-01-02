@@ -470,6 +470,18 @@ NO_MARKET_FACTOR = ("No residual mix factor is available for part of the market-
 SETUP_SHARES_NOTICE = ("Shares typed in Setup are no longer used; shares come from the consolidation approach "
                        "accepted on Methodology Review.")
 
+def drops_a_typed_unit(value: Any, stored: Any) -> bool:
+    """Whether a company activity typed or changed in this save has a unit that would be read with part of it dropped
+    ("'000 kWh" as kWh). ``value`` and ``stored``: the ``recalculation`` settings sent and saved; an entry sent back
+    unchanged passes, so a save of something else is never refused over it."""
+
+    activity = (value or {}).get("reported_activity") or {}
+    before = (stored or {}).get("reported_activity") or {}
+    return any(item != before.get(key)  # read as the line of that key reads it
+               and fuel_units.leaves_words_out(item["unit"], thermal=cl.is_steam_key(key), fuel=cl.fuel_of_key(key))
+               for key, item in activity.items())
+
+
 VEHICLE_GROUP_KEYS = {"fuel", "vehicle_type", "factor_fuel_type", "on_road", "model_year", "distance",
                       "distance_unit", "fuel_quantity", "fuel_unit", "label", "group_id"}
 
