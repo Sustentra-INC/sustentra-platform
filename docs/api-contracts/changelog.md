@@ -1,5 +1,14 @@
 # Changelog
 
+## 2027-01-01: Older accepts, late fuels and signed figures
+
+No migration, no new route. **Recalculated figures can move on deploy** for records accepted in the older form with a typed facility or address, and for lines saved before another fuel joined them.
+
+- The calculation rules version is raised (`2027-01-01-older-accepts`), so sign-offs made before read "changed since signing" (`stale_parts: ["rules"]`).
+- From now on a signed calculation line also reads as changed when its figure moves, or when the figure cannot be checked. See `comments-and-signoff.md`.
+- A calculation line signed from now on reads as changed only when something that line uses changes (before, any change in the engagement did). Older signatures keep the engagement-wide comparison. Blocks, pages and evidence lines are unchanged.
+- `sign` on a `calc_line` is refused with `503 figure_unavailable` while the recalculation fails or shows no figures.
+
 ## 2026-12-29: No GWP time horizon is assumed
 
 No migration, no new route. **Recalculated figures can go empty on deploy:** an engagement whose accepted GWP set has `horizon: "Not stated"` shows no figure that needs a GWP until a reviewer picks a horizon and accepts. Stored decisions are not changed. A stated or picked horizon gives the same figures as before.

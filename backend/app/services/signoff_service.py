@@ -197,7 +197,10 @@ PART_NAMES = {
 # "decided-figures" (30 Dec): an accepted summary-document figure wins over a value or unit saved in the removed
 # "Recalculation inputs" box, and no GWP horizon is assumed, so a set accepted without one calculates nothing. It comes
 # after "line-source-gwp-and-printed".
-CALCULATION_RULES_VERSION = "2026-12-30-decided-figures"
+# "older-accepts" (1 Jan): an older accept counts under the facility or address the reviewer typed, a save no longer drops
+# a fuel that joined the line, an edit leaves no old figure counting, and an edited bill of a 0 kWh site asks for its
+# region, so figures can move with no new save. It comes after "decided-figures".
+CALCULATION_RULES_VERSION = "2027-01-01-older-accepts"
 # the parts each target depends on. The verification page and its blocks are engagement-wide: which values and
 # documents feed one block is not cheap to resolve, so any of them makes all of them stale. A calculation line has the
 # same part names, each taken of that line alone (``line_signoff_basis``).
