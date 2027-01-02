@@ -139,6 +139,25 @@ def test_method_shows_what_the_reviewer_decided_and_what_is_only_suggested() -> 
     assert rows["Regions or specific facilities excluded from organizational boundary"]["Status"] == "Pending"
 
 
+def test_method_decided_by_agrees_with_the_page_after_a_revert() -> None:
+    alice, bob = {"name": "Alice Ng", "login": "alice@acme.test"}, {"name": "Bob Byrne", "login": "bob@acme.test"}
+    then, later = "2026-11-02T10:30:00Z", "2026-11-04T08:00:00Z"
+    reverted = {"action": "revert", "by": bob, "at": later}
+    moved = {"status": "accepted", "value": "Included", "by": bob, "at": later}  # a Revert moves by and at
+    items = [
+        _item("gas:ch4", decision={**moved, "accepted": {"by": alice, "at": then}}, history=[reverted]),
+        _item("gas:n2o", decision=moved, history=[reverted]),  # no Accept was kept: nobody is named
+        _item("gas:co2", decision={**moved, "by": alice, "at": then},  # accepted before the person was kept
+              history=[{"action": "accept", "by": alice, "at": then}]),
+        _item("gas:sf6", decision={**moved, "status": "edited", "edited": True}, history=[reverted]),
+    ]
+    rows = {r["Question"]: (r["Decided by"], r["Decided at"]) for r in _rows(_book(items=items), "Method")}
+    assert rows["Gas: CH4"] == ("Alice Ng", "2026-11-02 10:30:00")
+    assert not rows["Gas: N2O"][0] and not rows["Gas: N2O"][1]
+    assert rows["Gas: CO2"] == ("Alice Ng", "2026-11-02 10:30:00")
+    assert rows["Gas: SF6"] == ("Bob Byrne", "2026-11-04 08:00:00")
+
+
 def test_method_leaves_out_removed_rows_the_meta_row_and_payloads_it_cannot_read() -> None:
     items = [
         _item("entity:abcd1234", removed=True, decision={"status": "accepted", "value": {"name": "Gone"},
