@@ -23,6 +23,7 @@ import calcLines from "./fixtures/calculationLines.json";
 import unplacedExample from "./fixtures/calculationUnplaced.json";
 import liveExample from "./fixtures/recalculationLive.json";
 import { choose, optionsOf, shownIn, valueOf } from "./dropdown";
+import { openScope1, openScope2 } from "./scope1";
 import { formatSavedAt } from "../utils/formatSavedAt";
 import traceFixture from "../api/__fixtures__/calcTraceStationary.json";
 
@@ -71,14 +72,12 @@ function renderScreen(props: Partial<React.ComponentProps<typeof BackendVerifica
 }
 
 /** Opens a Results row's panel in the drawer; its lines, by the panel's title. */
-const ROWS = { "Scope 1 › Stationary combustion": "Natural Gas", "Scope 1 › Mobile combustion": "Diesel Fuel", "Scope 1 › Fugitive › Refrigerants": /R-410A/, "Scope 2 › Purchased electricity": "Electricity" };
+const ROWS = { "Scope 1 › Stationary combustion": "Stationary combustion", "Scope 1 › Mobile combustion": "Mobile combustion", "Scope 1 › Fugitive › Refrigerants": "Fugitive emissions", "Scope 2 › Purchased electricity": "Electricity" };
 async function panel(title: keyof typeof ROWS) {
   const boxes = await screen.findByRole("region", { name: "Reported vs recomputed" });
-  if (title.startsWith("Scope 2")) {
-    const head = within(boxes).getAllByRole("button", { name: /^Scope 2.*location-based/i }).find((b) => b.hasAttribute("aria-controls"))!;
-    if (head.getAttribute("aria-expanded") !== "true") fireEvent.click(head);
-  }
-  fireEvent.click(within(boxes).getAllByRole("button", { name: ROWS[title] })[0]!);
+  if (title.startsWith("Scope 2")) openScope2(boxes);
+  if (title.startsWith("Scope 2")) fireEvent.click(within(boxes).getAllByRole("button", { name: ROWS[title] })[0]!);
+  else openScope1(boxes, ROWS[title]);
   return screen.getByRole("region", { name: `${title} by line` });
 }
 /** Opens a line that the drawer has not opened by itself. */
@@ -159,10 +158,11 @@ describe("a save in a document open over the page", () => {
 describe("calculation panels in Verification results", () => {
   it("widens the drawer for the two step-by-step panels only", async () => {
     renderScreen();
-    for (const [row, wide] of [[/Natural Gas/, true], [/Diesel Fuel/, true], [/R-410A/, false]] as const) {
-      fireEvent.click((await screen.findAllByRole("button", { name: row }))[0]!);
-      await waitFor(() => expect(document.querySelector(".s1-vw-panel")?.textContent).toMatch(row));
-      expect(document.querySelector(".s1-vw-panel")!.classList.contains("s1-vw-panel--wide")).toBe(wide);
+    const boxes = await screen.findByRole("region", { name: "Reported vs recomputed" });
+    for (const [category, said] of [["Stationary combustion", /Natural Gas/i], ["Mobile combustion", /Diesel Fuel/]] as const) {
+      openScope1(boxes, category);
+      await waitFor(() => expect(document.querySelector(".s1-vw-panel")?.textContent).toMatch(said));
+      expect(document.querySelector(".s1-vw-panel")!.classList.contains("s1-vw-panel--wide")).toBe(true);
       fireEvent.click(within(document.querySelector(".s1-vw-panel") as HTMLElement).getByRole("button", { name: /^Close/ }));
     }
   });
@@ -356,7 +356,7 @@ describe("calculation panels in Verification results", () => {
     expect(await openBoth(false)).toEqual({ stationary: 0, other: 0 });
   });
 
-  it("gives a role that can only read no Record examination, on a line and on a facility's card, and still says who examined", async () => {
+  it("gives a role that can only read no Record examination, on a line, and still says who examined", async () => {
     const drawer = () => document.querySelector<HTMLElement>(".s1-vw-panel")!;
     const buttons = () => within(drawer()).queryAllByRole("button", { name: /^(Record examination|Undo)$/ }).length;
     const counts = async (canDecide: boolean, examined: boolean) => {
@@ -370,16 +370,12 @@ describe("calculation panels in Verification results", () => {
       expand(within(drawer()).getByRole("button", { name: / · (MWh|kWh)$/ }));
       const line = buttons();
       if (examined) expect(drawer().querySelector(".s1-vw-examined-by")).toBeTruthy();
-      // A category with no calculation line keeps its facility cards.
-      fireEvent.click(within(screen.getByRole("region", { name: "Reported vs recomputed" })).getAllByRole("button", { name: /R-410A/ })[0]!);
-      expect(drawer().querySelector(".s1-vw-card")).toBeTruthy();
-      const card = buttons();
       view.unmount();
-      return { line, card };
+      return { line };
     };
     for (const examined of [false, true]) {
-      expect(await counts(true, examined)).toEqual({ line: 1, card: 1 });
-      expect(await counts(false, examined)).toEqual({ line: 0, card: 0 });
+      expect(await counts(true, examined)).toEqual({ line: 1 });
+      expect(await counts(false, examined)).toEqual({ line: 0 });
     }
   });
 
@@ -660,14 +656,12 @@ describe("calculation panels in Verification results", () => {
     const store = renderHook(() => useVerificationStore()).result;
     render(<BackendVerificationResults engagement={ENGAGEMENT} store={store.current} onSaveInputs={async (next) => void saved.push(next as Record<string, unknown>)} onError={() => false} />);
     const boxes = await screen.findByRole("region", { name: "Reported vs recomputed" });
-    const row = within(boxes).getByRole("button", { name: "Natural Gas" }).closest("tr")!;
-    // One small chip per row; the line is closed while the row has a figure, and opens in place under the row.
-    expect(row.textContent).not.toContain("Choose the EPA fuel for 'propane'");
-    const chip = within(row).getByRole("button", { name: "1 input needed" });
-    expect(chip.getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(chip);
-    expect(chip.getAttribute("aria-expanded")).toBe("true");
-    const lines = row.nextElementSibling as HTMLElement;
+    // No count and no chip: the line stands under its category once that is open.
+    expect(boxes.textContent).not.toContain("Choose the EPA fuel for 'propane'");
+    expect(screen.queryByRole("button", { name: /needed/ })).toBeNull();
+    const row = within(boxes).getByRole("button", { name: "Stationary combustion" });
+    fireEvent.click(row);
+    const lines = row.closest("tr")!.nextElementSibling as HTMLElement;
     expect(lines.textContent).toContain("Choose the EPA fuel for 'propane'");
     choose(within(lines).getByLabelText("Choose the EPA fuel for 'propane'"), "Propane");
     await waitFor(() => expect(saved).toHaveLength(1));
@@ -692,25 +686,11 @@ describe("calculation panels in Verification results", () => {
     const engagement = { ...ENGAGEMENT, recalculation: { fuel_choices: { "stationary:propane": "Propane" } } };
     render(<BackendVerificationResults engagement={engagement} store={store.current} onSaveInputs={async (next) => void saved.push(next as Record<string, unknown>)} onError={() => false} />);
     const boxes = await screen.findByRole("region", { name: "Reported vs recomputed" });
-    const row = within(boxes).getByRole("button", { name: "Natural Gas" }).closest("tr")!;
-    // The choice is settled: no count, but the fold stays reachable.
-    expect(within(row).queryByText(/needed/)).toBeNull();
-    fireEvent.click(within(row).getByRole("button", { name: "Inputs" }));
-    fireEvent.click(within(row.nextElementSibling as HTMLElement).getByRole("button", { name: "Clear" }));
+    const row = within(boxes).getByRole("button", { name: "Stationary combustion" });
+    fireEvent.click(row);
+    fireEvent.click(within(row.closest("tr")!.nextElementSibling as HTMLElement).getByRole("button", { name: "Clear" }));
     await waitFor(() => expect(saved).toHaveLength(1));
     expect((saved[0] as { fuel_choices: object }).fuel_choices).toEqual({});
-  });
-
-  it("a stationary row after its fuel choice is answered shows no needed count", async () => {
-    responses.byPath["/engagements/ENG-1/recalculation"] = { ...RESULT, needs_input: [] };
-    responses.byPath["/reference/recalculation"] = REFERENCE;
-    const store = renderHook(() => useVerificationStore()).result;
-    const engagement = { ...ENGAGEMENT, recalculation: { fuel_choices: { "stationary:propane": "Propane" } } };
-    render(<BackendVerificationResults engagement={engagement} store={store.current} onSaveInputs={async () => {}} onError={() => false} />);
-    const boxes = await screen.findByRole("region", { name: "Reported vs recomputed" });
-    const row = within(boxes).getByRole("button", { name: "Natural Gas" }).closest("tr")!;
-    expect(within(row).queryByRole("button", { name: /needed/ })).toBeNull();
-    expect(within(row).getByRole("button", { name: "Inputs" }).getAttribute("aria-expanded")).toBe("false");
   });
 
   it("market-based electricity with no certificates entered does not show a permanent input needed", async () => {
@@ -741,10 +721,10 @@ describe("calculation panels in Verification results", () => {
     const store = renderHook(() => useVerificationStore()).result;
     render(<BackendVerificationResults engagement={ENGAGEMENT} store={store.current} onSaveInputs={async () => {}} onError={() => false} />);
     const boxes = await screen.findByRole("region", { name: "Reported vs recomputed" });
-    const row = within(boxes).getByRole("button", { name: "Natural Gas" }).closest("tr")!;
-    expect(row.textContent).not.toContain("Possible duplicate");
-    fireEvent.click(within(row).getByRole("button", { name: "1 input needed" }));
-    const lines = row.nextElementSibling as HTMLElement;
+    expect(boxes.textContent).not.toContain("Possible duplicate");
+    const row = within(boxes).getByRole("button", { name: "Stationary combustion" });
+    fireEvent.click(row);
+    const lines = row.closest("tr")!.nextElementSibling as HTMLElement;
     expect(lines.textContent).toContain("Possible duplicate");
     // The full list is behind the flag; only the row's line shows.
     expect(screen.queryByRole("region", { name: "Data quality checks" })).toBeNull();
@@ -824,39 +804,52 @@ describe("calculation panels in Verification results", () => {
   it("opens the stationary panel in the drawer from its row, with figures only", async () => {
     renderScreen();
     const boxes = await screen.findByRole("region", { name: "Reported vs recomputed" });
-    fireEvent.click(within(boxes).getByRole("button", { name: "Natural Gas" }));
-    const card = screen.getByRole("complementary", { name: "Scope 1 · Natural Gas" });
+    openScope1(boxes, "Stationary combustion");
+    const card = screen.getByRole("complementary", { name: /^Scope 1 · / });
     expect(within(card).getByRole("button", { name: "Kent Cannery · MMBtu" })).toBeTruthy();
     expect(card.querySelector(".s1-vw-facilities")).toBeNull();
     // Register finding is in the line's footer, after Accept and Notes; the old Record examination is Accept.
-    // The drawer opens the line that differs first.
+    // The drawer opens the line that was chosen.
     expect(within(card).getByRole("button", { name: "Kent Cannery · MMBtu" }).getAttribute("aria-expanded")).toBe("true");
     expect(within(card).getAllByRole("button", { name: "Register finding" })).toHaveLength(1);
     expect(within(card).queryByRole("button", { name: "Record examination" })).toBeNull();
     expect(within(card).queryByText(/Checked by system/)).toBeNull();
     fireEvent.click(within(card).getByRole("button", { name: "Close calculation" }));
-    expect(screen.queryByRole("complementary", { name: "Scope 1 · Natural Gas" })).toBeNull();
+    expect(screen.queryByRole("complementary", { name: /^Scope 1 · / })).toBeNull();
   });
 
-  it("keeps the facility table in a drawer whose panel has no lines", async () => {
+  it("gives a role that can only read no Record examination on a facility's card, on a row with no lines", async () => {
     const mobileOnly = LINES.filter((l) => l.key.startsWith("s1:mobile"));
     responses.byPath["/engagements/ENG-1/recalculation"] = { ...RESULT, calculation_lines: mobileOnly, calculation_unplaced: [] };
     responses.byPath["/reference/recalculation"] = REFERENCE;
-    const store = renderHook(() => useVerificationStore()).result;
-    render(<BackendVerificationResults engagement={ENGAGEMENT} store={store.current} onSaveInputs={async () => {}} onError={() => false} />);
-    const boxes = await screen.findByRole("region", { name: "Reported vs recomputed" });
-    fireEvent.click(within(boxes).getByRole("button", { name: "Natural Gas" }));
-    const card = screen.getByRole("complementary", { name: "Scope 1 · Natural Gas" });
-    expect(card.querySelector(".s1-vw-facilities")).toBeTruthy();
-    expect(card.querySelector(".s1-cp-lines")).toBeNull();
+    const count = async (canDecide: boolean) => {
+      const store = renderHook(() => useVerificationStore()).result;
+      const view = render(<BackendVerificationResults engagement={ENGAGEMENT} store={store.current} onSaveInputs={async () => {}} onError={() => false} canDecide={canDecide} />);
+      const boxes = await screen.findByRole("region", { name: "Reported vs recomputed" });
+      openScope2(boxes);
+      fireEvent.click(within(boxes).getAllByRole("button", { name: "Electricity" })[0]!);
+      const panel = document.querySelector<HTMLElement>(".s1-vw-panel")!;
+      expect(panel.querySelector(".s1-vw-card")).toBeTruthy();
+      expect(panel.querySelector(".s1-cp-lines")).toBeNull();
+      // A panel with no lines stays the narrow one: only panels with steps are widened.
+      expect(panel.classList.contains("s1-vw-panel--wide")).toBe(false);
+      const found = within(panel).queryAllByRole("button", { name: /^(Record examination|Undo)$/ }).length;
+      view.unmount();
+      return found;
+    };
+    expect(await count(true)).toBe(1);
+    expect(await count(false)).toBe(0);
   });
 
-  it("leaves the page as it was when the response carries no calculation lines", async () => {
+  it("has no Scope 1 row to open when the response carries no calculation lines; a Scope 2 row keeps its facility table", async () => {
     responses.byPath["/engagements/ENG-1/recalculation"] = { ...RESULT, calculation_lines: undefined, calculation_unplaced: undefined };
     responses.byPath["/reference/recalculation"] = REFERENCE;
     const store = renderHook(() => useVerificationStore()).result;
     render(<BackendVerificationResults engagement={ENGAGEMENT} store={store.current} onSaveInputs={async () => {}} onError={() => false} />);
-    fireEvent.click(within(await screen.findByRole("region", { name: "Reported vs recomputed" })).getByRole("button", { name: "Natural Gas" }));
+    const boxes = await screen.findByRole("region", { name: "Reported vs recomputed" });
+    openScope2(boxes);
+    expect(boxes.querySelector(".s1-vp-line")).toBeNull();
+    fireEvent.click(within(boxes).getAllByRole("button", { name: "Electricity" })[0]!);
     expect(document.querySelector(".s1-vw-facilities")).toBeTruthy();
     expect(document.querySelector(".s1-cp-lines")).toBeNull();
   });
@@ -1082,5 +1075,28 @@ describe("PRO-163: a click anywhere on a calculation line's row opens it", () =>
     window.getSelection()!.removeAllRanges();
     fireEvent.click(lineButton()); // its own button still opens it once, not twice
     expect(open()).not.toBe(before);
+  });
+});
+
+describe("Verification when the tree cannot be read again", () => {
+  it("drops the accepted counts it had from the tree read before", async () => {
+    responses.byPath["/engagements/ENG-1/evidence-tree"] = { blocks: { supporting: { scopes: [] } } };
+    const { store, view } = renderScreen();
+    const boxes = await screen.findByRole("region", { name: "Reported vs recomputed" });
+    expect(boxes.textContent).toContain("accepted");
+    responses.byPath["/engagements/ENG-1/evidence-tree"] = new Error("down");
+    view.rerender(<BackendVerificationResults engagement={ENGAGEMENT} store={store.current} onSaveInputs={async () => {}} onError={() => false} revision={1} />);
+    await waitFor(() => expect(screen.getByRole("region", { name: "Reported vs recomputed" }).textContent).not.toContain("accepted"));
+    delete responses.byPath["/engagements/ENG-1/evidence-tree"];
+  });
+
+  it("keeps a Scope 2 row's panel at its usual width, and a Scope 1 line's near full", async () => {
+    renderScreen();
+    const region = await screen.findByRole("region", { name: "Reported vs recomputed" });
+    openScope1(region, "Stationary combustion");
+    expect(document.querySelector(".s1-vw-panel")!.className).toContain("s1-vw-panel--most");
+    openScope2(region);
+    fireEvent.click(within(region).getAllByRole("button", { name: "Electricity" })[0]!);
+    expect(document.querySelector(".s1-vw-panel")!.className).not.toContain("s1-vw-panel--most");
   });
 });

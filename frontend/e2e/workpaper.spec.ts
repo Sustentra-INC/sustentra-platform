@@ -186,12 +186,22 @@ test("create an engagement -> accept the company's facility list -> upload a bil
   await test.step("Verification recomputes the natural gas line", async () => {
     // W-01 renamed "Verification results" to "Verification".
     await page.getByRole("button", { name: "Verification", exact: true }).click();
-    await expect(page.getByText("1 recomputed line")).toBeVisible();
+    const scope1 = page.locator('[data-box="scope1"]');
+    await expect(scope1.getByText("0 of 1 accepted")).toBeVisible();
+    await scope1.getByRole("button", { name: "Stationary combustion", exact: true }).click();
+    await scope1.getByRole("button", { name: "Natural gas", exact: true }).click();
+    // No recomputed figure in the table until the line is accepted (Claire's sheet, 1 Jan).
+    const line = scope1.getByRole("row").filter({ has: page.getByRole("button", { name: LINE, exact: true }) });
+    await expect(line.getByRole("cell").nth(1)).toHaveText("—");
+    await line.getByRole("button", { name: LINE, exact: true }).click();
     // 128.4 MMBtu x 53.06 kg CO2/MMBtu (EPA 2025, natural gas) plus CH4 and N2O: about 6.8 tCO2e.
-    // The line is in the panel its row opens.
-    await page.getByRole("region", { name: "Reported vs recomputed" }).getByRole("button", { name: /^natural gas$/i }).click();
-    const row = page.getByRole("region", { name: "Scope 1 › Stationary combustion by line" }).getByRole("row").nth(1);
+    const panelLines = page.getByRole("region", { name: "Scope 1 › Stationary combustion by line" });
+    const row = panelLines.getByRole("row").nth(1);
     await expect(row).toContainText(LINE);
     await expect(row).toContainText("6.8");
+    await panelLines.getByRole("button", { name: `Accept Natural gas · ${LINE}`, exact: true }).click();
+    // The table shows whole tonnes.
+    await expect(line.getByRole("cell").nth(1)).toHaveText("7");
+    await expect(scope1.getByText("1 of 1 accepted")).toBeVisible();
   });
 });

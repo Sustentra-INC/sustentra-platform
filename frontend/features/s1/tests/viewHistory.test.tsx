@@ -2,7 +2,7 @@
 import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { VerificationWorkspace } from "../components/VerificationWorkspace";
+import { VerificationPage } from "../components/VerificationPage";
 import { verificationLines } from "../fixtures/verification/resultsDataset";
 import { useVerificationStore } from "../verification/verificationStore";
 import { S1WorkpaperApp } from "../pages/S1WorkpaperApp";
@@ -321,14 +321,14 @@ describe("a new screen starts at its top", () => {
     const scroll = vi.spyOn(window, "scrollTo").mockImplementation(() => void order.push("top"));
     const before = Element.prototype.scrollIntoView;
     Element.prototype.scrollIntoView = function (this: Element) {
-      order.push(this.className.includes("s1-vw-tone--biogenic") ? "box" : "other");
+      order.push(this.getAttribute("data-box") === "biogenic" ? "box" : "other");
     };
     function Page() {
       const history = useViewHistory("E1");
       const store = useVerificationStore();
       const view = history.view;
       return view.name === "results" ? (
-        <VerificationWorkspace lines={verificationLines} materiality={0.05} store={store} focusBox={view.box} />
+        <VerificationPage engagementId="E1" lines={verificationLines} tree={null} calcLines={[]} tolerancePct={5} store={store} focusBox={view.box} />
       ) : (
         <button type="button" onClick={() => history.navigate({ name: "results", box: "biogenic" })}>
           Biogenic
