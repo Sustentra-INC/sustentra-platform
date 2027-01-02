@@ -1707,6 +1707,7 @@ def test_accept_all_waits_for_the_documents_lock_without_stopping_every_other_re
         other = asyncio.create_task(asyncio.to_thread(holds_the_lock))
         await asyncio.to_thread(held.wait, 10)
         waiting = asyncio.create_task(_call("POST", f"{BASE}/{engagement_id}/documents/{DOC}/accept-all", "a_member", {}))
+        await asyncio.sleep(0)  # _call builds the whole app before it first waits: the test's set-up, not a held request
         while not waiting.done():
             before = time.monotonic()
             await asyncio.sleep(0.02)
