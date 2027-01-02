@@ -509,7 +509,7 @@ describe("calculation panels in Verification results", () => {
 
   it.each([
     ["Undo accept on a line already cancelled is done", false, "Undo accept", ["cancel"]],
-    ["Accept again on a line already cancelled goes on to sign", true, "accept", ["cancel", "sign"]],
+    ["Accept again signs in one step, never cancelling first", true, "accept", ["sign"]],
   ])("%s", async (_name, stale, press, calls) => {
     const { post, ctx, foot } = await openFoot({ stale }, (action) =>
       action === "cancel" ? Promise.reject(new ApiError(409, "not_signed", { detail: "not_signed" }, null)) : Promise.resolve(SIGNED)
@@ -523,7 +523,7 @@ describe("calculation panels in Verification results", () => {
   });
 
   it.each([
-    ["Accept", true, /^Accept /, ["cancel", "sign"]],
+    ["Accept", true, /^Accept /, ["sign"]],
     ["Undo accept", false, "Undo accept", ["cancel"]],
   ])("a double-click on %s writes once", async (_name, stale, name, calls) => {
     const { post, foot } = await openFoot({ stale }, () => Promise.resolve(SIGNED));
@@ -557,7 +557,7 @@ describe("calculation panels in Verification results", () => {
     expect(foot.textContent).not.toMatch(/Reviewed|Sign again|examination/);
     expect(within(foot).getAllByRole("button", { name: /^Accept / })).toHaveLength(1);
     fireEvent.click(within(foot).getByRole("button", { name: /^Accept / }));
-    await waitFor(() => expect(post.mock.calls.map((c) => c[1])).toEqual(["cancel", "sign"]));
+    await waitFor(() => expect(post.mock.calls.map((c) => c[1])).toEqual(["sign"]));
     post.mockClear();
     fireEvent.click(within(foot).getByRole("button", { name: "Undo accept" }));
     await waitFor(() => expect(post.mock.calls.map((c) => c[1])).toEqual(["cancel"]));

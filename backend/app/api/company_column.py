@@ -220,7 +220,11 @@ async def current_events(db: AsyncSession, engagement: dict[str, Any]) -> list[d
     reader of company values reads them here."""
 
     events = await line_store.current(db, engagement["id"], company=True)
-    return column.counted(events, await set_aside(db, engagement)) if events else events
+    if not events:
+        return events
+    heat_decided = any(str(e.get("target_id")).startswith("hhv.") for e in events)  # only then is the history read
+    history = await line_store.company_events(db, engagement["id"]) if heat_decided else None
+    return column.counted(events, await set_aside(db, engagement), history)
 
 
 def shown(values: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
