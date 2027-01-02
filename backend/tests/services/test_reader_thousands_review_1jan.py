@@ -159,6 +159,12 @@ def test_a_note_about_something_else_flags_nothing(tmp_path: Path, suffix: str, 
     assert _read(tmp_path, suffix, ["Usage (therms)"], [[1250], [1250]], note=note) == _both(125, OK)
 
 
+@pytest.mark.parametrize("suffix", FORMATS)
+@pytest.mark.parametrize("note", ["Numbers in thousands", "Natural gas in thousands", "All in thousands"])
+def test_a_note_that_may_be_about_the_usage_still_waits(tmp_path: Path, suffix: str, note: str) -> None:
+    assert _read(tmp_path, suffix, ["Usage (therms)"], [[1250], [1250]], note=note) == _both(125, HELD)
+
+
 # ordinary files, unchanged
 @pytest.mark.parametrize("suffix", FORMATS)
 @pytest.mark.parametrize(("heading", "value"), [("Usage (therms)", 125), ("Usage (CCF)", None), ("Usage (MMBtu)", 1250)])

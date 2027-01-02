@@ -1477,11 +1477,11 @@ _OWN_SCALE = {
         ("MMBtu", _MILLION_BTU), ("Dth", _MILLION_BTU),
         ("klb", r"\bthousands?(?: of)? (?:pounds|lbs?)\b"))}
 _RESTATED = {**_OWN_SCALE, "ccf": re.compile(r"(?:\bhundreds?(?: of)?|(?<![\d.,])100) (?:cubic f(?:ee|oo)t|cf)\b", re.I)}
-# a note with no unit named speaks of the figures when it names them, or says nothing else
-_ABOUT_FIGURES_RE = re.compile(r"\b(?:figures?|values?|data|usage|quantit(?:y|ies)|volumes?|consumption|units?|readings?)\b", re.I)
-_SCALE_FILLER_RE = re.compile(
-    r"\b(?:all|are|is|in|shown|stated|given|reported|expressed|thousands?|millions?|hundreds?|of|the|below|above|unless|"
-    r"otherwise|noted|note)\b|000s?|[^a-z]+", re.I)
+# a note about the thousands of something else ("Number of customers (000s)"), unless it names the figures too
+_OTHER_SUBJECT_RE = re.compile(
+    r"\b(?:customers?|population|residents?|households?|employees?|staff|square (?:feet|foot|met(?:er|re)s?)|sq\.? ?ft|floor area|"
+    r"output|production|produced|shares?)\b", re.I)
+_ABOUT_FIGURES_RE = re.compile(r"\b(?:figures?|values?|usage|quantit(?:y|ies)|volumes?|consumption|readings?)\b", re.I)
 
 
 def scale_said(texts: Sequence[str], unit: str, unit_of: Callable[[str], str | None]) -> str | None:
@@ -6048,8 +6048,7 @@ class StationaryCombustionExtractor:
         tables = sum(1 for i in labels if i + 1 < len(rows) and i + 1 not in labels and len(rows[i + 1].cells) > 1)
         at_row = {r.index: i for i, r in enumerate(rows)}
         notes = [r.text for r in rows if sum(bool(c.text.strip()) for c in r.cells) == 1]
-        notes = [t for t in notes if _ABOUT_FIGURES_RE.search(t) or not _SCALE_FILLER_RE.sub("", t)
-                 or any(p.search(t) for p in _THOUSANDS_OF_RES)]
+        notes = [t for t in notes if not _OTHER_SUBJECT_RE.search(t) or _ABOUT_FIGURES_RE.search(t)]
         # the "000" of a "(000s therms)" heading is no quantity
         records[:] = [r for r in records if r.quantity.raw.strip("()'\u2019s ") != "000"]
         for record in records:
