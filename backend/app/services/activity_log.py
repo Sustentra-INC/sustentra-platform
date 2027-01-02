@@ -372,15 +372,29 @@ async def fetch_rows(db: AsyncSession, engagement: Mapping[str, Any], filters: F
 
 
 # --- repeated Setup saves shown once (B-7) ------------------------------------------------------------
+def _save_group(row: Mapping[str, Any]) -> str | None:
+    """What a save can be shown together with: a person's Setup saves, and their saves of one typed field of Findings
+    and conclusions (PRO-198), which saves itself after each pause in typing."""
+
+    if row["actor_user_id"] is None:
+        return None
+    meta = _meta(row["metadata"])
+    if row["event_type"] == SAVE_GROUP_EVENT:
+        return None if meta.get("automatic") else "setup"
+    if row["event_type"] == "workpaper_item_saved" and meta.get("kind") == "findings_field":
+        return f"findings|{meta.get('item_key')}"
+    return None
+
+
 def _is_person_save(row: Mapping[str, Any]) -> bool:
-    return (row["event_type"] == SAVE_GROUP_EVENT and row["actor_user_id"] is not None
-            and not _meta(row["metadata"]).get("automatic"))
+    return _save_group(row) is not None
 
 
 def _joins(newer: Mapping[str, Any], older: Mapping[str, Any]) -> bool:
     """``older`` (the next row down the newest-first list) belongs to the same run of saves as ``newer``."""
 
-    return (_is_person_save(newer) and _is_person_save(older) and newer["actor_user_id"] == older["actor_user_id"]
+    return (_is_person_save(newer) and _save_group(newer) == _save_group(older)
+            and newer["actor_user_id"] == older["actor_user_id"]
             and timedelta(0) <= newer["created_at"] - older["created_at"] <= SAVE_GROUP_GAP)
 
 
