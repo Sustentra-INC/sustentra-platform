@@ -1,5 +1,15 @@
 # Changelog
 
+## 2027-01-01: A site the company lists as out of scope counts nowhere once the list is accepted
+
+No migration, no new route, field on screen or wording. **A figure can drop, but only after a new Accept of the facility list.**
+
+- The facility list's Accept keeps the sites left out in `settings.facilityList.excluded` (action-owned). A bill matched to one counts as a facility at 0% does: the line is kept, `consolidated_share_source.kind` is `excluded_site`, and it counts in no total. See `methodology-review.md`.
+- A list accepted before this, whose company list leaves a site out, reads `facility_shares.state: "pending"` while `facility_list.state` stays `accepted`, so the page shows Accept again. Until someone accepts, no figure moves. The Dashboard shows the box as not accepted.
+- `facility_list.excluded` entries gain `address`, `accounts` and `meters`.
+- A title, a reporting-year or base-year line, a note or a tab that holds no facilities no longer stops exclusions being read. A workbook blocked by one offers a changed list to accept.
+- The calculation rules version is not raised: nothing changes without an Accept, which already marks sign-offs as changed.
+
 ## 2026-12-29: No GWP time horizon is assumed
 
 No migration, no new route. **Recalculated figures can go empty on deploy:** an engagement whose accepted GWP set has `horizon: "Not stated"` shows no figure that needs a GWP until a reviewer picks a horizon and accepts. Stored decisions are not changed. A stated or picked horizon gives the same figures as before.

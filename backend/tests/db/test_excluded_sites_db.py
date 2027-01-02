@@ -15,6 +15,7 @@ from backend.tests.db.test_client_portal import engagement_with_contacts, invite
 from backend.tests.db.test_engagements import BASE, _admin, call, create, pytestmark, seeded  # noqa: F401
 from backend.tests.db.test_facility_list_db import chosen_of, listed, listing, send
 from backend.tests.db.test_facility_shares_db import approach
+from backend.tests.db.test_methodology_review import review
 from backend.tests.db.test_methodology_box_undo_db import accept_boundary_box, undo
 
 RENO = facility_tables.row_of("Reno Depot", {"document_id": "d1", "file_name": "Facility list.xlsx", "quote": "Reno Depot"},
@@ -79,8 +80,22 @@ def test_a_list_accepted_without_them_gains_them_by_accepting_again(rows: list[A
     asyncio.run(_admin("UPDATE engagements SET settings = settings #- '{facilityList,excluded}' "
                        f"WHERE id = '{eid}'::uuid"))  # as one accepted before this
     assert left_out(eid) == [] and listing(eid)["state"] == "accepted"
-    accept_list(eid)
+    assert review(eid).json()["facility_shares"]["state"] == "pending"  # so the screen shows its Accept again
+    accept_boundary_box(eid)  # what the box's Accept sends for a list already accepted
     assert left_out(eid) == ["Reno Depot"]
+    assert review(eid).json()["facility_shares"]["state"] == "accepted"
+
+
+def test_the_lists_own_accept_brings_them_to_a_list_accepted_before(rows: list[Any]) -> None:
+    eid = fresh()
+    accept_list(eid)
+    asyncio.run(_admin("UPDATE engagements SET settings = settings #- '{facilityList,excluded}' "
+                       f"WHERE id = '{eid}'::uuid"))
+    body = {"signature": listing(eid)["signature"], "facilities": settings_of(eid)["facilities"]}
+    done = call("POST", f"{BASE}/{eid}/methodology-review/facility-shares/accept", "a_member", body)
+    assert done.status_code == 200 and done.json()["state"] == "accepted", done.text
+    assert left_out(eid) == ["Reno Depot"]
+    assert review(eid).json()["facility_shares"]["state"] == "accepted"
 
 
 def test_undo_of_the_boxs_accept_takes_them_back(rows: list[Any]) -> None:

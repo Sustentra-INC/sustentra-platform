@@ -718,8 +718,10 @@ async def _facility_shares(db: AsyncSession, engagement: dict[str, Any], stored:
     approach, settings = (basis or {}).get("approach"), engagement.get("settings") or {}
     shown = (facility_list.waiting(suggestion, settings)[0]  # the list the box shows
              if facility_list.state_of(suggestion, settings) == "pending" else settings.get("facilities"))
-    return {**consolidation_basis.list_view(approach, settings, basis),
-            "carried": consolidation_basis.carried_shares(approach, shown, basis)}
+    view = consolidation_basis.list_view(approach, settings, basis)
+    if view["state"] == "accepted" and facility_list.left_out_differs(suggestion, settings):
+        view = {**view, "state": "pending", "accepted_by": None, "accepted_at": None}  # the Accept button shows again
+    return {**view, "carried": consolidation_basis.carried_shares(approach, shown, basis)}
 
 
 def _list_changed() -> HTTPException:

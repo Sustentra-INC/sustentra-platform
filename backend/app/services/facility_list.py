@@ -533,6 +533,18 @@ def with_excluded(accepted: Mapping[str, Any], suggestion: Mapping[str, Any],
     return {**{k: v for k, v in accepted.items() if k != "excluded"}, **({"excluded": kept} if kept else {})}
 
 
+def left_out_differs(suggestion: Mapping[str, Any], settings: Mapping[str, Any] | None) -> bool:
+    """True when accepting the accepted list again would change which sites it leaves out: one accepted before they were
+    kept with it. Its Accept is then due again."""
+
+    accepted = accepted_of(settings)
+    if accepted is None or accepted.get("signature") != suggestion["signature"]:
+        return False
+    again = with_excluded(accepted, suggestion, (settings or {}).get("facilities") or [])
+    kept, due = ([list_key(s["name"], s["address"]) for s in r.get("excluded") or []] for r in (accepted, again))
+    return sorted(kept) != sorted(due)
+
+
 def excluded_sites(settings: Mapping[str, Any] | None) -> list[dict[str, Any]]:
     """The sites the accepted list left out, shaped as facilities so a bill is matched to one as it is to a listed one."""
 
