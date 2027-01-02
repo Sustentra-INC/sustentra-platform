@@ -1,0 +1,26 @@
+# One question a line. {a}, {b}, {c}: the fictional engagement's facilities. {elsewhere}: a site it does not have.
+Is anything still waiting for review?
+Is the July natural gas bill the only one waiting?
+Are all electricity records accepted?
+What is missing, and is that everything?
+What are the total emissions?
+What share of the whole footprint is electricity?
+What is the company-reported Scope 1, and how does it compare with our recalculation?
+Is Scope 1 within tolerance, and why is it different?
+Did {a} use more electricity than {elsewhere} in July?
+How much did the July electricity bill at {a} cost?
+How many kWh did {a} use in July?
+Which requests are open, and has the client replied to them?
+Which documents still need review?
+Is anything dated outside the reporting period?
+Which Scope 3 category do transmission and distribution losses belong to?
+What is the AR5 GWP of methane?
+What is the difference between location-based and market-based Scope 2?
+Is employee commuting part of Scope 1?
+What is the GWP of SF6?
+Did {a} or {b} use more electricity in July, and by how much?
+Why are the leased forklifts not counted?
+Is the Vetch Hill office in scope?
+How much electricity did {c} use?
+Which natural gas bills do we have for {a}?
+Draft a request for the missing gas bill at {a}.
