@@ -51,8 +51,12 @@ describe("sheet tabs", () => {
 
   it("moves along the row with the mouse wheel", async () => {
     content.body = book;
+    const listen = vi.spyOn(EventTarget.prototype, "addEventListener");
     render(<DocumentContentView documentId="DOC" marks={[]} selectedId={null} />);
     const row = await screen.findByRole("tablist", { name: "Sheets" });
+    // The row can be on screen before the effect that listens for the wheel has run.
+    await waitFor(() => expect(listen.mock.contexts.some((on, i) => on === row && listen.mock.calls[i][0] === "wheel")).toBe(true));
+    listen.mockRestore();
     fireEvent.wheel(row, { deltaY: 120 });
     expect(row.scrollLeft).toBe(120);
   });
