@@ -594,7 +594,7 @@ def test_a_reopen_restores_the_status_from_before_the_close() -> None:
     engagement = create()["id"]
     raise_request(engagement, "ASK-1")
     send(engagement, ["ASK-1"])
-    _client_reply(engagement, "ASK-1", seconds_from_now=-60)  # the client answered, then the team resolved it
+    _client_reply(engagement, "ASK-1")  # the client answered, then the team resolved it
     assert _status(engagement, "ASK-1") == "awaiting_review"
     act(engagement, "ASK-1", "resolve", {})
     assert act(engagement, "ASK-1", "reopen").status_code == 200
@@ -704,6 +704,7 @@ def test_send_again_keeps_the_number_and_records_the_new_contacts_without_emaili
     assert (two.status_code, two.json()["detail"]) == (422, "one_request_at_a_time")
     again = call("POST", url, "a_member", {"askIds": ["ASK-1"], "again": True})
     assert again.status_code == 200, again.text
-    assert stored("ASK-1")["requestNumber"] == 1
-    assert [e["kind"] for e in stored("ASK-1")["history"]] == ["raised", "sent", "sent"]
+    payload = json.loads(stored("ASK-1")[0])
+    assert payload["requestNumber"] == 1
+    assert [e["kind"] for e in payload["history"]] == ["raised", "sent", "sent"]
 

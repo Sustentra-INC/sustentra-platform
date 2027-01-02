@@ -10,7 +10,7 @@ know the column keeps working (it has a default).
 their red dot. One row per (engagement, document, user). A new table: nothing that exists reads or changes differently.
 Documents that arrived before it have no row, so they count as not opened until someone opens them.
 
-Revision ID: 0065_request_client_response
+Revision ID: 0066_request_client_response
 Revises: 0064_summary_document_signoff
 """
 
@@ -22,7 +22,9 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0065_request_client_response"
+revision: str = "0066_request_client_response"
+# PRE-MERGE: thanishque/client-upload-staging brings 0065_email_fallback and merges first. Once it is on staging, change
+# this to "0065_email_fallback"'s revision id (and "Revises" above), or alembic has two heads.
 down_revision: str | None = "0064_summary_document_signoff"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None

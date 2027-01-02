@@ -2,7 +2,7 @@
 
 ## Requests page: five statuses, client response, Add to requests window (1 Jan 2027, PRO-196)
 
-**Migration 0065** (`request_replies.client_response`, new table `evidence_arrival_opens`); backwards compatible. See `requests.md`, "Statuses and dates".
+**Migration 0066** (`request_replies.client_response`, new table `evidence_arrival_opens`); backwards compatible. See `requests.md`, "Statuses and dates".
 
 - `status` gains `withdrawn` and `statusCounts` gains `withdrawn`. `closedCount` counts closed and withdrawn.
 - "Awaiting your review" now means the client moved the request last; a team reply puts it back to Sent.
