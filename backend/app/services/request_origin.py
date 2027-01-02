@@ -15,7 +15,7 @@ so a stale tab cannot drop it. Pure functions: the Evidence tree reads them from
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 UPLOAD_NAMESPACE = uuid.UUID("5d0f2c1e-7a3b-4c52-9e0d-0b7e3a1f6c44")
@@ -67,15 +67,17 @@ def document_of_file(decisions: Mapping[str, Mapping[str, Any]], file_id: str) -
     return None
 
 
-def placed_files(decisions: Mapping[str, Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
-    """reply file id -> what became of it, as the thread answers it on the file (``placed``). By id, never by name."""
+def placed_files(decisions: Mapping[str, Mapping[str, Any]],
+                 path_of_key: Callable[[Any], Sequence[str]]) -> dict[str, dict[str, Any]]:
+    """reply file id -> what became of it, as the thread answers it on the file (``placed``). By id, never by name. ``path_of_key``
+    names the block of a folder key, for files placed before ``folder_path`` was kept."""
 
     found: dict[str, dict[str, Any]] = {}
     for document_id, o in origins(decisions).items():
         path = o.get("folder_path")
         found[o["file_id"]] = {
             "action": o["action"], "documentId": document_id, "at": o["saved_at"], "by": o.get("saved_by_name"),
-            "folderPath": [str(p) for p in path] if isinstance(path, list) else [],
+            "folderPath": [str(p) for p in (path if isinstance(path, list) and path else path_of_key(o.get("folder_key")))],
             "replacedName": o.get("replaced_name"), "replacedDocumentId": o.get("replaced_document_id"),
             "setAside": int(o.get("old_accepted_values_set_aside") or 0),
         }

@@ -40,6 +40,7 @@ from backend.app.services.document_content_service import (
     document_content,
     document_content_at,
 )
+from backend.app.services import request_file_service as rfs
 from backend.app.services import request_notification_service as notifications
 from backend.app.services import request_origin as ro
 from backend.app.services import request_reply_service as replies
@@ -136,7 +137,7 @@ async def get_thread(
     summary["fileName"] = await _document_name(engagement, user, summary["documentId"])
     # A file already saved or replaced says so, so its row holds after a reload and for other people. Team only: the
     # client portal reads the thread through its own route.
-    placed = ro.placed_files(await stored_document_decisions(db, engagement))
+    placed = ro.placed_files(await stored_document_decisions(db, engagement), rfs.block_of)
     for reply in found:
         for file in reply["files"]:
             if file["id"] in placed:

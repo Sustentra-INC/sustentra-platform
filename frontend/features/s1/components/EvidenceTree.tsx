@@ -1003,7 +1003,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
       {(only ? !noMatch(supporting.unassigned, uploaded, lineDocs(visibleScopes)) : tab === "supporting") ? (
         <>
         <section className="s1-et-supp" aria-label="Supporting evidence">
-          {/* The demo's card frame around the same rows. W-08's dots stay on the scopes. With a filter by documents both
+          {/* The demo's card frame around the same rows. No dots on the scope rows (sheet B83). With a filter by documents both
               blocks show together, so each keeps its title; on the tab alone the title would repeat the tab (PRO-170). */}
           {only ? (
             <div className="s1-et-supp__head">

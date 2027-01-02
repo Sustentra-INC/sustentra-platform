@@ -20,6 +20,7 @@ from backend.app.api import documents as documents_api
 from backend.app.api import evidence_tree as tree_api
 from backend.app.core.config import get_settings
 from backend.app.services import request_file_read as reading
+from backend.app.services import request_file_service, request_origin
 from backend.app.services.evidence_tree_service import EvidenceTreeService
 from backend.tests.db.test_engagements import BASE, ORG_A, _admin, call, create  # noqa: F401
 from backend.tests.db.test_evidence_actions import (  # noqa: F401 - `seeded` is an autouse fixture
@@ -882,3 +883,15 @@ def test_the_thread_says_which_file_is_already_placed(world: FakeStore) -> None:
     placed = files()[second_id]["placed"]
     assert (placed["action"], placed["replacedName"]) == ("replaced", "modesto_gas_aug_2025.pdf")
     assert placed["replacedDocumentId"] == saved.json()["document_id"]
+
+
+def test_a_file_placed_before_the_path_was_kept_still_names_its_block() -> None:
+    def origin(file_id: str, key: str) -> dict:
+        return {"origin": {"kind": "request_reply", "action": "saved", "ask_id": "ASK-1", "reply_id": "r", "file_id": file_id,
+                           "saved_at": "2026-12-01T00:00:00+00:00", "folder_key": key}}
+
+    found = request_origin.placed_files(
+        {"d1": origin("summary", "block:summary"), "d2": origin("own", "folder:fld-1"),
+         "d3": origin("line", "stationary:natural-gas")}, request_file_service.block_of)
+    assert found["summary"]["folderPath"] == found["own"]["folderPath"] == ["Summary documents and workbook"]
+    assert found["line"]["folderPath"] == []

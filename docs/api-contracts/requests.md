@@ -398,7 +398,7 @@ Each sent request has a thread: replies oldest first, each with 0-10 files. Repl
               "replacedName": "scan_0417.pdf", "replacedDocumentId": "doc-1", "setAside": 2 }
   ```
 
-  `action` is `saved` or `replaced`. `replacedName` and `replacedDocumentId` are `null` and `setAside` is `0` on a save. Files placed before this field existed have `folderPath: []` and `replacedName: null`.
+  `action` is `saved` or `replaced`. `replacedName` and `replacedDocumentId` are `null` and `setAside` is `0` on a save. Files placed before this field existed have `replacedName: null`, and `folderPath` names only the block (`["Summary documents and workbook"]` or an Unassigned block), else `[]`.
 - Errors: `404 engagement_not_found`, `404 request_not_found`.
 
 ### POST /api/v1/engagements/{engagement_id}/requests/{ask_id}/replies  `[live on staging]`

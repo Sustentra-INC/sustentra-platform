@@ -95,6 +95,16 @@ def folders_of(loaded: Loaded, settings: Mapping[str, Any] | None) -> list[Folde
     return out
 
 
+def block_of(key: Any) -> list[str]:
+    """The block a folder key sits in, where the page's block says more than "Supporting documents"; else nothing."""
+
+    if not isinstance(key, str):
+        return []
+    if key == cl.BLOCK_SUMMARY or key.startswith(FOLDER_PREFIX):
+        return [BLOCK_LABEL]
+    return [UNASSIGNED_LABELS[key]] if key in UNASSIGNED_LABELS else []
+
+
 def folder_or_refuse(folders: Sequence[Folder], key: Any) -> Folder:
     """The folder with this key (422 ``invalid_folder`` for anything else: unknown, stale, not a text)."""
 
