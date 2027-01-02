@@ -388,7 +388,8 @@ describe("calculation panels in Verification results", () => {
     await waitFor(() => expect(document.querySelector('[data-trace-state="complete"]')).toBeTruthy());
     const step1 = block("Step 1 · Activity data");
     fireEvent.click(within(step1).getAllByRole("button", { name: "650,000.00 therm" })[0]);
-    fireEvent.click(await screen.findByRole("button", { name: /Open in Supporting documents/ }));
+    // The source opens after its own read, which a busy CI machine can take over a second for.
+    fireEvent.click(await screen.findByRole("button", { name: /Open in Supporting documents/ }, { timeout: 5000 }));
     expect(opened).toEqual([STATIONARY]);
   });
 
