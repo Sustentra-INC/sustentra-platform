@@ -1746,6 +1746,7 @@ class _Builder:
         rows_of = self.row_info.get(id(out)) if out is not None else None
         if rows_of and out is not None:  # PRO-97: a shared line's records, each with its run and share
             context["row_info"] = rows_of
+        if out is not None and self.left_bills:
             context["left_rows"] = {row for row, c in self._row_ids(out, bucket) if id(c.record) in self.left_bills}
         if family in ef_source.FAMILY_TABLE and family != "stationary":
             shown = self._source_shown(bucket)
@@ -2370,7 +2371,9 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
                 id(c.record) for c in bucket.contribs
                 if (getattr(placements.get(id(c.record)), "facility", None) or {}).get(EXCLUDED_SITE))
         if builder.shared(bucket):  # each bill keeps its own facility's share; the line's comes from its runs
-            summed = {id(c.record) in builder.left_bills for c in bucket.contribs if not c.aside}
+            # (a left-out site's steam with no heat content is set aside as its credit is, and is a bill all the same)
+            summed = {id(c.record) in builder.left_bills for c in bucket.contribs
+                      if not c.aside or c.family == "steam" and c.counted > 0}
             if line is not None and len(summed) == 2:
                 builder.beside_left_out.add(line.key)
             found_shares = [(c, line_shares.bill_share(inputs.consolidation_basis, placements.get(id(c.record))))

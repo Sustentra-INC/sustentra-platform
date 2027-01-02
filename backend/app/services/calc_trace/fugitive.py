@@ -59,7 +59,7 @@ import hashlib
 import json
 import math
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -557,20 +557,26 @@ class ScreenUnit:
     capacities: tuple[float, ...] = ()  # every capacity the records give, when they differ
 
 
-def screening_units(line: Mapping[str, Any]) -> list[ScreenUnit]:
+def screening_units(line: Mapping[str, Any], left: Collection[str] = ()) -> list[ScreenUnit]:
     """The line's equipment in use, from its records: one unit per equipment ID (a record naming none is its own
     unit). Its capacity is the reviewed one the records give (an installation's or retirement's full charge, or a
-    service record's reviewed capacity); when they differ the largest is used, and flagged."""
+    service record's reviewed capacity); when they differ the largest is used, and flagged. ``left``: the rows of bills
+    at sites left out. Their equipment is never a counted unit, whatever its ID, and is no unit without a capacity."""
 
     groups: dict[str, dict[str, Any]] = {}
-    for i, r in enumerate(line["step1"]["rows"]):
+    rows = line["step1"]["rows"]
+    outside = {i for i, r in enumerate(rows) if f"{r['document_id']}/{r.get('candidate_id') or i}" in left}
+    counted = {_norm(r["equipment_id"]) for i, r in enumerate(rows) if i not in outside and r.get("equipment_id")}
+    for i, r in enumerate(rows):
         if r.get(NOT_COUNTED):
             continue
         ident = r.get("equipment_id")
         key = f"id:{_norm(ident)}" if ident else f"record:{r['document_id']}/{r.get('candidate_id') or i}#{i}"
+        if i in outside and ident and _norm(ident) in counted:
+            key = f"outside:{key}"
         name = str(ident) if ident else " · ".join(
             str(x) for x in (r.get("file_name") or r["document_id"], r.get("period_start")) if x)
-        group = groups.setdefault(key, {"name": name, "caps": []})
+        group = groups.setdefault(key, {"name": name, "caps": [], "outside": i in outside})
         terms, candidates = r.get("terms") or {}, r.get("candidates") or {}
         for term in ("C_N", "C_D"):
             if term in terms and float(terms[term]) > 0:
@@ -580,6 +586,8 @@ def screening_units(line: Mapping[str, Any]) -> list[ScreenUnit]:
     out: list[ScreenUnit] = []
     for key, group in groups.items():
         caps = group["caps"]
+        if group["outside"] and not caps:
+            continue
         best = max(caps, key=lambda c: c[0]) if caps else None
         source = SourceRef("document", document_id=best[1]["document_id"], candidate_id=best[2],
                            file_name=best[1].get("file_name")) if best else None
@@ -612,6 +620,11 @@ def rework(trace: LineTrace, line_context: tuple[dict[str, Any], dict[str, Any]]
 
     line, context = line_context
     again = _build(line, context, decided, picks)
+    left = context.get("left_rows") or ()
+    if again.state == "blocked" and left and all(
+            f"{r['document_id']}/{r.get('candidate_id') or i}" in left for i, r in enumerate(line["step1"]["rows"])):
+        # a line of left-out bills only waits for nothing: it is worked as it was calculated
+        again, picks = _build(line, context, {k: v for k, v in decided.items() if used_by(k, METHOD) is not False}, {}), {}
     for name in ("state", "blocking", "inputs", "steps", "result", "flags"):
         setattr(trace, name, getattr(again, name))
     if again.state == "blocked":
@@ -711,10 +724,12 @@ def _number_of(item: TraceInput) -> float | None:
 
 
 def _screening(units: list[ScreenUnit], kind: EquipmentType | None, inputs: dict[str, TraceInput],
-               values: Mapping[str, float], decided: Decided, company_terms: Mapping[str, float], unit: str
+               values: Mapping[str, float], counted: Mapping[str, float], decided: Decided,
+               company_terms: Mapping[str, float], unit: str
                ) -> tuple[list[TraceBlock], list[TraceBlock], float | None, list[Blocking], str]:
     """Steps 1 and 2 of the screening method, to the refrigerant emitted in the line's unit: Step 1's blocks, Step
-    2's, the emitted mass (None while an operand is awaited), what blocks it, and Step 2's equation."""
+    2's, the emitted mass (None while an operand is awaited), what blocks it, and Step 2's equation. ``counted``: the
+    terms of the counted bills, which say what factors are needed."""
 
     fire = kind is not None and kind.fire
     blocking: list[Blocking] = []
@@ -746,8 +761,8 @@ def _screening(units: list[ScreenUnit], kind: EquipmentType | None, inputs: dict
     step1.append(TraceBlock("in_use", "Total in use · Σ (C × T)", [
         Column("CT", "C × T", unit), Column("in_use", "Σ (C × T)", unit, True, {"sig": 6})], recomputed=in_use))
 
-    need_k = not fire and values["P_N"] != 0
-    need_yz = not fire and values["C_D"] != 0
+    need_k = not fire and counted["P_N"] != 0
+    need_yz = not fire and counted["C_D"] != 0
     needed = [f for f in FACTORS if f == "x" or (f == "k" and need_k) or (f in ("y", "z") and need_yz)]
     if need_k:
         step1.append(TraceBlock("term.P_N", "New equipment charge · C_N", [
@@ -897,7 +912,8 @@ def _build(line: dict[str, Any], context: dict[str, Any], decided: Decided,
     company_terms: Mapping[str, float] = context.get("company_terms") or {}
     company = line.get("company")
     picks = picks or {}
-    units = screening_units(line)
+    left: Collection[str] = context.get("left_rows") or ()
+    units = screening_units(line, left)
     screening = picks.get("method") == SCREENING and bool(units)
     material = picks.get("method") == MATERIAL_BALANCE
     kind = screening_factors().get(picks.get(EQUIPMENT_CHOICE) or "")
@@ -908,8 +924,10 @@ def _build(line: dict[str, Any], context: dict[str, Any], decided: Decided,
 
     # --- Step 1: each term, the records it adds up ---------------------------------------------------------------
     values: dict[str, float] = {}
+    counted: dict[str, float] = {}  # the terms without the bills of sites left out
     step1: list[TraceBlock] = []
     for term in TERMS:
+        left_part = 0.0
         rows: list[InputRow] = []
         parts: list[float] = []
         seen: set[str] = set()
@@ -930,6 +948,8 @@ def _build(line: dict[str, Any], context: dict[str, Any], decided: Decided,
             label = " · ".join(str(x) for x in (r.get("file_name") or r["document_id"], r.get("period_start")) if x)
             rows.append(InputRow(row_id, label, recomputed=side, **row_facts(r, value)))
             parts.append(value)
+            if f"{r['document_id']}/{r.get('candidate_id') or i}" in left:
+                left_part += value
         if term in decided:
             total, total_side = decided[term]
             op = _single("amount", total, unit, input_id=term)
@@ -944,6 +964,7 @@ def _build(line: dict[str, Any], context: dict[str, Any], decided: Decided,
         if check:
             ops.verify(op, float(smb["terms"][term]))
         values[term] = total
+        counted[term] = 0.0 if left_part and math.isclose(total, left_part) else total
         given = company_terms.get(term)
         theirs = _single("amount", given, unit, input_id=term) if given is not None else None
         item = TraceInput(term, TERM_LABEL[term], "evidence_sum", symbol=term, required_for=[METHOD],
@@ -966,7 +987,7 @@ def _build(line: dict[str, Any], context: dict[str, Any], decided: Decided,
     emitted: float | None
     company_emitted: Operation | None = None
     if screening:
-        step1, step2_head, emitted, screen_blocking, equation = _screening(units, kind, inputs, values, decided,
+        step1, step2_head, emitted, screen_blocking, equation = _screening(units, kind, inputs, values, counted, decided,
                                                                           company_terms, unit)
     elif material:
         step1, step2_head, emitted, screen_blocking, company_emitted = _material(inputs, company_terms, unit)

@@ -1085,7 +1085,7 @@ def test_an_electricity_total_typed_before_a_left_out_bill_joined_the_line_is_no
 
 
 def company_steam(docs: list[tuple[str, dict[str, Any]]], held: dict[str, Any],
-                  events: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+                  events: list[dict[str, Any]] | None = None, heat: dict[str, float] | None = None) -> dict[str, Any]:
     """Steam bills a reviewer put on one line of their own for the whole company."""
 
     from backend.app.services import calculation_lines as cl
@@ -1093,7 +1093,7 @@ def company_steam(docs: list[tuple[str, dict[str, Any]]], held: dict[str, Any],
     lines = cl.normalize_evidence_lines([{"category": "purchased_energy", "level2_label": "Steam", "level2": "steam",
                                           "anchor_kind": "company", "label": "Every site"}])
     settings = {**held["settings"], "evidenceLines": lines, "recalculation": {
-        **held["settings"]["recalculation"], "steam_heat_content": dict.fromkeys(("Kent Cannery", "Reno Depot"), 1000.0)}}
+        **held["settings"]["recalculation"], "steam_heat_content": heat or dict.fromkeys(("Kent Cannery", "Reno Depot"), 1000.0)}}
     store = FakeStore()
     for i, (kind, record) in enumerate(docs):
         store.add_document("LEFT" if record["facility_name"][0] == "Reno Depot" else f"KEPT-{i}", kind, [record])
@@ -1184,3 +1184,103 @@ def test_a_total_typed_on_a_line_of_left_out_bills_only_is_no_activity() -> None
     result = corrected_to([gas(300, "Reno Depot")], 1, "activity.total", 520.0, saved_before=True)
     assert result["scope_totals"]["scope1"] is None
     assert ask_tools._counted_step1(the_line(result))["quantity"] == 0  # was 220
+
+
+# --- nothing waits for, or is asked about, a left-out site's equipment ------------------------------------------------
+def unit(site: str, name: str, capacity: float | None, pounds: float = 10, **more: Any) -> tuple[str, dict[str, Any]]:
+    held = {} if capacity is None else {"equipment_capacity": (capacity, "lb")}
+    return service(pounds, site, equipment_id=(name, None), **held, **more)
+
+
+def screened(docs: list[tuple[str, dict[str, Any]]], left: int, *values: tuple[str, float, str],
+             kind: str = "stand_alone_commercial") -> dict[str, Any]:
+    """The line worked by the screening method, the last ``left`` bills being the left-out site's."""
+
+    held = engagement(excluded=[RENO])
+    key = the_line(worked(docs, held, left))["key"]
+    store = FakeStore()
+    for i, (kind_of_bill, record) in enumerate(docs):
+        store.add_document(f"KEPT-{i}" if i < len(docs) - left else f"LEFT-{i}", kind_of_bill, [record])
+    return _service(store).recalculate(held, _own, line_decisions=chosen_method(key, "screening", *values, kind=kind),
+                                       with_traces=True)
+
+
+def waits(result: dict[str, Any]) -> list[str]:
+    return [b["message"] for b in the_line(result)["trace"]["blocking"]]
+
+
+@pytest.mark.parametrize("name", ["AC-2", "AC-1"])  # a unit of its own, and one with the counted unit's number
+@pytest.mark.parametrize("capacity", [None, 300])
+def test_the_screening_method_waits_for_no_capacity_of_a_left_out_site(capacity: float | None, name: str) -> None:
+    docs = [unit("Kent Cannery", "AC-1", 100), unit("Reno Depot", name, capacity)]
+    result = screened(docs, 1)
+    assert scope1(screened(docs[:1], 0)) == pytest.approx(100 * 0.15 * R410A, rel=1e-4)  # 15% a year (EPA Table 1)
+    assert scope1(result) == pytest.approx(100 * 0.15 * R410A, rel=1e-4)  # 13.091, was 8.727 with no capacity
+    assert waits(result) == [] and result["needs_input"] == []
+
+
+def test_the_screening_method_still_waits_for_the_capacity_of_a_counted_unit() -> None:
+    """Also where the left-out site's unit has the same number and a capacity: it is another unit."""
+
+    docs = [unit("Kent Cannery", "AC-1", None), unit("Reno Depot", "AC-1", 300)]
+    result = screened(docs, 1)
+    assert len(waits(result)) == 1 and "AC-1" in waits(result)[0]
+    assert scope1(result) == pytest.approx(10 * R410A, rel=1e-4)  # its own simple balance until then
+
+
+def test_the_screening_method_waits_for_no_factor_only_a_left_out_bill_needs() -> None:
+    new = ("CT-S1-REFRSVC", {**_refrigerant("R-410A", "2025-05-01", "installation", added=30, capacity=30),
+                             "facility_name": ("Reno Depot", None)})
+    result = screened([unit("Kent Cannery", "AC-1", 100), new], 1, ("x", 15.0, "%"), kind="")
+    assert waits(result) == [] and scope1(result) == pytest.approx(100 * 0.15 * R410A, rel=1e-4)
+
+
+@pytest.mark.parametrize("kind", ["stand_alone_commercial", ""])
+def test_a_line_of_left_out_equipment_only_waits_for_nothing(kind: str) -> None:
+    result = screened([unit("Reno Depot", "AC-2", None)], 1, kind=kind)
+    assert waits(result) == [] and result["needs_input"] == [] and the_line(result)["results"]["total_co2e_t"] == 0
+    assert result["scope_totals"]["scope1"] is None
+
+
+@pytest.mark.parametrize("energy", ["hot_water", "chilled_water"])
+def test_heat_and_cooling_of_a_left_out_site_count_nowhere(energy: str) -> None:
+    def bill(quantity: float, site: str) -> tuple[str, dict[str, Any]]:
+        kind, record = steam(quantity, site)
+        return kind, {**record, "energy_type": (energy, None)}
+
+    held = engagement(excluded=[RENO])
+    only_theirs = worked([bill(50, "Reno Depot")], held, 1)
+    assert only_theirs["scope_totals"]["scope2_location"] is None and only_theirs["scope_totals"]["scope2_market"] is None
+    alone, both = (figures_of(docs, left=n, held=held) for docs, n in (
+        ([bill(500, "Kent Cannery")], 0), ([bill(500, "Kent Cannery"), bill(50, "Reno Depot")], 1)))
+    assert differences(alone, both) == []
+
+
+@pytest.mark.parametrize("heat", [{}, {"Reno Depot": 900.0}])
+def test_a_company_wide_steam_line_waits_for_no_heat_content_of_a_left_out_site(heat: dict[str, float]) -> None:
+    held = engagement(excluded=[RENO])
+    kept, theirs = steam(500, "Kent Cannery", "klb"), steam(50, "Reno Depot", "klb")
+    content = {"Kent Cannery": 1000.0, **heat}
+    plain, alone = company_steam([kept, theirs], held, heat=content), company_steam([kept], held, heat=content)
+    assert scope2(plain) == pytest.approx(scope2(alone)) and scope2(alone)
+    line = the_line(plain)
+    assert line["trace"] is not None and waits(plain) == [] and plain["needs_input"] == alone["needs_input"]
+    record = next(row for row in line["trace"]["inputs"]["mass"]["rows"] if "KEPT" in row["id"])["id"]
+    one = company_steam([kept, theirs], held, correction(plain, line["key"], f"mass/{record}", 100.0), heat=content)
+    for scope in ("scope2_location", "scope2_market"):
+        assert scope2(one, scope) == pytest.approx(scope2(alone, scope) / 5)
+
+
+@pytest.mark.parametrize("case", ["no grid region", "no vehicle data"])
+def test_what_a_left_out_bill_lacks_holds_nothing_back(case: str) -> None:
+    held = engagement(excluded=[RENO])
+    if case == "no grid region":
+        docs = [elec_doc(500, "Kent Cannery"), elec_doc(50, "Reno Depot")]
+    else:
+        kind, record = diesel(500, "Kent Cannery")
+        docs = [(kind, {**record, "vehicle_type": ("Medium- and Heavy-Duty Vehicles", None), "model_year": (2018, None),
+                        "distance": (4000, None), "distance_unit": ("mi", None)}), diesel(50, "Reno Depot")]
+    alone, both = (figures_of(some, left=n, held=held) for some, n in ((docs[:1], 0), (docs, 1)))
+    assert differences(alone, both) == []
+    assert [n["kind"] for n in worked(docs, held, 1)["needs_input"]] == [
+        n["kind"] for n in worked(docs[:1], held)["needs_input"]]

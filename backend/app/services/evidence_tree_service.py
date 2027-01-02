@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import unicodedata
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any
 
@@ -22,7 +22,7 @@ from backend.app.services import document_record as rec
 from backend.app.services import document_total as dt
 from backend.app.services import printed_values
 from backend.app.services import line_plan
-from backend.app.services import category_lock, data_quality_checks, evidence_cache, partly_read, request_origin
+from backend.app.services import category_lock, data_quality_checks, evidence_cache, facility_list, partly_read, request_origin
 from backend.app.services.document_reads import DocumentReads, gc_paused
 from backend.app.services.ai_read_progress import summary as ai_read_summary
 from backend.app.services.halt_text import NOT_HALTED, document_halt, earlier_values, with_read_outcome
@@ -36,6 +36,7 @@ from backend.app.services.engagement_recalculation_service import (
 )
 from backend.app.services.reviewed_evidence import (
     AI_SUGGESTED,
+    EXCLUDED_SITE,
     REVIEWED,
     THERMAL,
     VALUE_CHANGED,
@@ -50,6 +51,31 @@ from backend.app.services.reviewed_evidence import (
 )
 
 logger = logging.getLogger("sustentra.evidence_tree")
+
+
+def _left_out_steam(settings: dict[str, Any], facilities: list[dict[str, Any]], records: list[ReviewedRecord],
+                    placements: dict[int, cl.RecordPlacement],
+                    place: Callable[[ReviewedRecord, list[dict[str, Any]]], cl.RecordPlacement]
+                    ) -> list[cl.CalculationLine]:
+    """The steam lines of the sites the accepted facility list leaves out that hold a bill, each bill put on its own in
+    ``placements``: steam has a line per facility, so the recalculation lists such a bill on its site's line. A bill of
+    the other fuels stays on its Company-wide line. The bill is still at no facility of the list."""
+
+    sites = facility_list.excluded_sites(settings)
+    found: dict[str, cl.CalculationLine] = {}
+    for record in records if sites else []:
+        placement = placements[id(record)]
+        if record.canonical_type_id != THERMAL or placement.level2 != "steam":
+            continue
+        own = place(record, [*facilities, *sites])
+        if own.facility is None or not own.facility.get(EXCLUDED_SITE):
+            continue
+        assert own.category and own.level2 and own.level2_label  # a steam record's always are
+        line = cl.facility_line(own.category, own.level2, own.level2_label, own.facility)
+        found[line.key] = line
+        placements[id(record)] = replace(placement, anchor_kind=line.anchor_kind, anchor_id=line.anchor_id)
+    return list(found.values())
+
 
 IDENTIFIERS = (("Facility", "facility_name"), ("Service address", "service_address"),
                ("Account number", "account_number"), ("Meter number", "meter_number"),
@@ -218,10 +244,15 @@ class EvidenceTreeService:
         canonical = str(latest.get("canonical_type_id") or "") or None
         records = dt.counted(document, canonical or "", latest.get("items") or [], reviews_for_latest_type(results, reviews),
                              dt.Placing.of(engagement, decisions, lambda: self.reference)).records
-        placements = [cl.place_record(r, ref=self.reference, facilities=facilities, decisions=decisions,
-                                      vehicle_groups=inputs.vehicle_groups, fuel_choices=inputs.fuel_choices,
-                                      company=engagement.get("client_name"),
-                                      plan=line_plan.read_plan(settings)) for r in records]
+
+        def place(record: ReviewedRecord, among: list[dict[str, Any]]) -> cl.RecordPlacement:
+            return cl.place_record(record, ref=self.reference, facilities=among, decisions=decisions,
+                                   vehicle_groups=inputs.vehicle_groups, fuel_choices=inputs.fuel_choices,
+                                   company=engagement.get("client_name"), plan=line_plan.read_plan(settings))
+
+        by_record = {id(r): place(r, facilities) for r in records}
+        _left_out_steam(settings, facilities, records, by_record, place)
+        placements = [by_record[id(r)] for r in records]
         not_evidence = False
         if not canonical:  # an untyped document the pipeline recognised as not evidence is filed as supporting evidence
             try:
@@ -300,13 +331,15 @@ class EvidenceTreeService:
             if entry["reason"] == "superseded" and new_id is not None:
                 entry["superseded_by"] = {"document_id": new_id, "file_name": names.get(new_id)}
         plan = line_plan.read_plan(settings)
-        placements = {
-            id(record): cl.place_record(record, ref=self.reference, facilities=facilities, decisions=decisions,
-                                        vehicle_groups=inputs.vehicle_groups, fuel_choices=inputs.fuel_choices,
-                                        company=engagement.get("client_name"), plan=plan)
-            for doc in docs for record in doc.records
-        }
-        system = cl.default_lines(placements.values(), facilities, inputs.vehicle_groups, plan)
+
+        def place(record: ReviewedRecord, among: list[dict[str, Any]]) -> cl.RecordPlacement:
+            return cl.place_record(record, ref=self.reference, facilities=among, decisions=decisions,
+                                   vehicle_groups=inputs.vehicle_groups, fuel_choices=inputs.fuel_choices,
+                                   company=engagement.get("client_name"), plan=plan)
+
+        placements = {id(record): place(record, facilities) for doc in docs for record in doc.records}
+        system = [*cl.default_lines(placements.values(), facilities, inputs.vehicle_groups, plan),
+                  *_left_out_steam(settings, facilities, [r for doc in docs for r in doc.records], placements, place)]
         lines = cl.merge_lines(system, cl.user_lines(settings), cl.stored_level2_names(settings))
         known = {line.key for line in lines}
         locked = category_lock.locked_set(settings)

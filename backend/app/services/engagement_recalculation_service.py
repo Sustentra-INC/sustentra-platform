@@ -2927,6 +2927,7 @@ class EngagementRecalculationService:
         lacking: dict[str, str] = {}  # thermal category -> its source that has no steam and heat table (R-4)
         lacking_parts: dict[str, list[Contribution]] = {}  # and the bills on it
         counted = {self._added_under(r) for r in records if r.canonical_type_id == THERMAL and not self._nowhere(r)}
+        self._heat_beside(records, inputs, counted)
         for record in (r for r in records if r.canonical_type_id == THERMAL):
             source = rollup_category(THERMAL, record.best("energy_type")) or "purchased_steam"
             before = len(awaiting)
@@ -2951,6 +2952,8 @@ class EngagementRecalculationService:
                                     "period": str(start or "") if start == end else f"{start} to {end}",
                                     "reason": "purchased_cooling_not_calculated"})
                 continue
+            if source == "purchased_heating" and self._nowhere(record):
+                continue  # heat has no calculation line to take the 0% of a left-out site: it is not added up at all
             factor_source = self._source_for(record, "steam", source, inputs)
             if factor_source and scope2_source.lacks(factor_source, scope2_source.THERMAL):
                 lacking[source] = factor_source
@@ -2979,6 +2982,8 @@ class EngagementRecalculationService:
                             "in Btu per lb from the supplier (often 1,000 to 1,200).",
                         })
                     if kind == "steam":  # on its line, counted nowhere until the steam's enthalpy is known
+                        if self._nowhere(record):  # nor ever, for a left-out site's: its line does not wait for it
+                            part.terms, part.in_total, part.aside = {"mmbtu": 0.0}, False, True
                         self._ledger.contributions.append(part)
                     continue
                 pounds = fuel_units.convert_exact(quantity, unit, "lb")
@@ -3442,6 +3447,26 @@ class EngagementRecalculationService:
         """Whether the bill is at a site the accepted facility list left out."""
 
         return bool(self._left_out_ids) and bool((self._setup_facility(record) or {}).get(EXCLUDED_SITE))
+
+    def _heat_beside(self, records: list[ReviewedRecord], inputs: RecalculationInputs, counted: set[str]) -> None:
+        """A left-out site's steam billed by weight on a line of several facilities takes the heat content of a counted
+        one there: it counts at 0% either way, and the line's working then has one heat content and waits for none."""
+
+        beside: dict[str, float] = {}  # line key -> a counted facility's heat content
+        theirs: list[tuple[str, str]] = []
+        for record in (r for r in records if r.canonical_type_id == THERMAL):
+            line = self._filed_on(record)
+            if line is None or not cl.spans_facilities(line):
+                continue
+            facility = self._apart(self._added_under(record), record, counted)
+            heat = inputs.steam_heat_content.get(facility)
+            if self._nowhere(record):
+                theirs.append((line.key, facility))
+            elif heat is not None:
+                beside.setdefault(line.key, heat)
+        found = {facility: beside[key] for key, facility in theirs if key in beside}
+        if found:
+            inputs.steam_heat_content = {**inputs.steam_heat_content, **found}
 
     def _filed_on(self, record: ReviewedRecord) -> cl.CalculationLine | None:
         filing = getattr(self, "_filing", None)

@@ -4,6 +4,7 @@ RLS): written by the Accept only, replaced by the next one, given back by its un
 from __future__ import annotations
 
 import asyncio
+import json
 from types import SimpleNamespace
 from typing import Any
 
@@ -20,7 +21,7 @@ from backend.tests.db.test_facility_list_db import chosen_of, listed, listing, s
 from backend.tests.db.test_facility_shares_db import approach
 from backend.tests.db.test_methodology_review import review
 from backend.tests.db.test_methodology_box_undo_db import accept_boundary_box, undo
-from backend.tests.services.test_excluded_sites import drawn, same_figures
+from backend.tests.services.test_excluded_sites import drawn, gas, same_figures, steam
 
 RENO = facility_tables.row_of("Reno Depot", {"document_id": "d1", "file_name": "Facility list.xlsx", "quote": "Reno Depot"},
                               excluded=True, reason="sold 2024")
@@ -242,6 +243,64 @@ def two_sites_gas(store: Any) -> str:
                          {**record, "activity_quantity": (quantity, "MMBtu"), "activity_unit": ("MMBtu", None)})
         signed_lines.accept(eid, document)
     return eid
+
+
+def add_reviewed(store: Any, eid: str, document: str, kind: str, record: dict[str, Any]) -> None:
+    """A bill with every value accepted (for the types whose document has no Accept of its own)."""
+
+    signed_lines.add(store, eid, document, kind, record)
+    org = store.documents[-1]["org_id"]
+    for n, item in enumerate(store.results[document][0]["items"]):
+        decision = {"review_decision_id": f"{document}-{n}", "document_id": document, "org_id": org, "decision": "accepted",
+                    **{k: item[k] for k in ("candidate_id", "evidence_id", "field_name")},
+                    "candidate_snapshot": {k: v for k, v in item.items() if k != "record_index"},
+                    "reviewed_value": item["normalized_value"], "reviewed_unit": item["unit"],
+                    "reviewer_email": "reviewer@acme.test", "created_at": "2026-01-01T00:00:00+00:00"}
+        asyncio.run(_admin(
+            "INSERT INTO s1_review_decisions (org_id, review_decision_id, candidate_id, evidence_id, document_id, "
+            "field_name, record) VALUES ($1::uuid, $2, $3, $4, $5, $6, $7::jsonb)", org, f"{document}-{n}",
+            item["candidate_id"], item["evidence_id"], document, item["field_name"], json.dumps(decision)))
+
+
+@pytest.mark.parametrize("fuel", ["gas", "steam"])
+def test_the_line_of_a_left_out_site_is_signed_for_steam_as_for_gas(rows: list[Any], bills: Any, fuel: str) -> None:  # noqa: F811
+    """The line stays listed at 0 t: it is among the lines to accept, so it can be, and its bill is still under it."""
+
+    settings = {"facilities": [KENT, {"facilityId": "F2", "name": "Reno Depot", "gridRegion": "NYUP"}]}
+    eid = create(settings=settings, reporting_period_start="2025-01-01", reporting_period_end="2025-12-31")["id"]
+    approach(eid, "Operational Control")
+    signed_lines.method(eid, "gwp", {"set": "AR5", "horizon": SUPPORTED_HORIZON})
+    kind, record = {"gas": gas, "steam": steam}[fuel](50, "Reno Depot")
+    add_reviewed(bills, eid, "D1", kind, record)
+    key = {"gas": GAS, "steam": "s2:purchased_energy:steam:f2"}[fuel]
+    signatures = (("calc_line", key), ("evidence_line", key))
+
+    def shown() -> tuple[float, str | None]:
+        run = signed_lines.ok("GET", f"{BASE}/{eid}/recalculation")
+        assert [line["key"] for line in run["calculation_lines"]] == [key]
+        tree = signed_lines.ok("GET", f"{BASE}/{eid}/evidence-tree")["blocks"]["supporting"]
+        under = [(line["line"]["key"], d["document_id"]) for scope in tree["scopes"] for c in scope["categories"]
+                 for level2 in c["level2s"] for line in level2["lines"] for d in line["documents"]]
+        assert under == [(key, "D1")] and not [d for s in tree["scopes"] for c in s["categories"]
+                                               for d in c["general"]["documents"]]
+        assert call("GET", f"{BASE}/{eid}/calculation-lines/{key}/schedule", "a_member").status_code == 200
+        return run["calculation_lines"][0]["results"]["total_co2e_t"]
+
+    def stale() -> list[bool]:
+        found = signed_lines.states(eid)
+        return [found[target]["stale"] for target in signatures]
+
+    assert shown() > 0
+    for target in signatures:
+        assert signed_lines.post(eid, *target).status_code == 201
+    accept_boundary_box(eid)  # the list that leaves Reno out
+    assert left_out(eid) == ["Reno Depot"] and shown() == 0
+    assert stale() == [True, False]  # its figure changed, its bill did not
+    assert signed_lines.post(eid, "calc_line", key).status_code == 201
+    assert stale() == [False, False]
+    assert undo(eid, "boundary").status_code == 200
+    assert shown() > 0 and stale() == [True, False]
+    assert signed_lines.post(eid, "calc_line", key).status_code == 201 and stale() == [False, False]
 
 
 PER_MMBTU = (53.06 + 0.001 * 28 + 0.0001 * 265) / 1000  # t CO2e of natural gas (EPA Hub 2025 Table 1, AR5)
