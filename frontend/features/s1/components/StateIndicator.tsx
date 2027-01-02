@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 
 import type { StateDimension } from "../types";
 import { STATE_ROLE_BY_PAIR, type StateRole } from "../constants/stateIndicators";
+import { showHoverText } from "../utils/placeHoverText";
 
 interface StateIndicatorProps {
   dimension: StateDimension;
@@ -19,6 +20,8 @@ export function StateIndicator({ dimension, value, label, explain }: StateIndica
     <span
       className={`s1-state s1-state--${role satisfies StateRole | "unmapped"} ${explain ? "s1-state--explained" : ""}`}
       tabIndex={explain ? 0 : undefined}
+      onMouseEnter={explain ? (e) => showHoverText(e.currentTarget) : undefined}
+      onFocus={explain ? (e) => showHoverText(e.currentTarget) : undefined}
     >
       {displayLabel}
       {explain ? <span className="s1-tooltip" role="tooltip">{explain}</span> : null}
