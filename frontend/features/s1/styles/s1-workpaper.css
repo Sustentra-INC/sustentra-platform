@@ -5053,6 +5053,8 @@ button.s1-state.s1-vw-inputs-chip { background: var(--state-open-bg); cursor: po
 .s1-vp-table thead .s1-vw-unit { display: block; }
 
 /* ---- Findings and conclusions (PRO-198) --------------------------------- */
+.s1-fc { min-width: 0; }
+.s1-fc-trail td { vertical-align: top; white-space: normal; }
 .s1-fc-box > .s1-mr-card__body[hidden] { display: none; }
 .s1-fc-field { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
 .s1-fc-field .s1-textarea { overflow-wrap: anywhere; }

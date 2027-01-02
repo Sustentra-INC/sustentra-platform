@@ -20,7 +20,7 @@ vi.mock("../../../lib/api", async (importOriginal) => {
         return { field, value: body.value, version: body.base_version + 1, updated_by: "Sam Lee", updated_at: "2026-12-30T10:00:00Z" };
       }
       const read = server.get[path.split("/").pop()!];
-      if (!read) throw new real.ApiError(404, "engagement_not_found", { detail: "engagement_not_found" });
+      if (!read) throw new real.ApiError(404, "engagement_not_found", { detail: "engagement_not_found" }, null);
       return read();
     }),
   };
@@ -326,7 +326,7 @@ describe("typing on the page", () => {
   it("shows both texts when someone else saved, and writes mine only when told to", async () => {
     const theirs = { field: "conclusions", value: "Their words", version: 4, updated_by: "Taylor", updated_at: "2026-12-29T09:00:00Z" };
     server.put = (field, body) => {
-      if (body.base_version !== 4) throw new ApiError(409, "field_changed", { detail: "field_changed", current: theirs });
+      if (body.base_version !== 4) throw new ApiError(409, "field_changed", { detail: "field_changed", current: theirs }, null);
       return { ...theirs, value: body.value, version: 5 };
     };
     draw();
@@ -344,7 +344,7 @@ describe("typing on the page", () => {
 
   it("keeps very long text whole and says why it is not saved", async () => {
     server.put = () => {
-      throw new ApiError(422, "value_too_long", { detail: "value_too_long" });
+      throw new ApiError(422, "value_too_long", { detail: "value_too_long" }, null);
     };
     draw();
     const long = "x".repeat(25_000);
