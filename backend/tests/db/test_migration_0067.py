@@ -25,9 +25,8 @@ ENGAGEMENT = uuid.UUID("aaaaaaaa-6700-0000-0000-0000000000e1")
 
 
 def _wipe() -> None:
-    run("DELETE FROM workpaper_items WHERE org_id = $1", ORG)
-    run("DELETE FROM engagements WHERE org_id = $1", ORG)
-    run("DELETE FROM organizations WHERE id = $1", ORG)
+    # TRUNCATE: some kinds are add-only by trigger and cannot be deleted row by row. The database is a throwaway.
+    run("TRUNCATE users, organizations CASCADE")
 
 
 def insert(kind: str, key: str) -> None:
@@ -52,15 +51,14 @@ def rows() -> list[tuple[str, str]]:
 @pytest.fixture
 def seeded() -> Iterator[None]:
     assert alembic("upgrade", "head").returncode == 0
-    run("DELETE FROM workpaper_items WHERE kind = 'findings_field'")
-    down = alembic("downgrade", OLD)
-    assert down.returncode == 0, down.stderr
     _wipe()
-    run("INSERT INTO organizations (id, name, slug) VALUES ($1, 'M', 'mig-0067')", ORG)
-    run("INSERT INTO engagements (id, org_id, name, client_name) VALUES ($1, $2, 'E', 'C')", ENGAGEMENT, ORG)
-    for kind in KINDS:
-        insert(kind, f"old-{kind}")
     try:
+        down = alembic("downgrade", OLD)
+        assert down.returncode == 0, down.stderr
+        run("INSERT INTO organizations (id, name, slug) VALUES ($1, 'M', 'mig-0067')", ORG)
+        run("INSERT INTO engagements (id, org_id, name, client_name) VALUES ($1, $2, 'E', 'C')", ENGAGEMENT, ORG)
+        for kind in KINDS:
+            insert(kind, f"old-{kind}")
         yield
     finally:
         _wipe()

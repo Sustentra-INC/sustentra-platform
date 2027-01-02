@@ -1,5 +1,13 @@
 # Changelog
 
+## 2027-01-01: Findings and conclusions (PRO-198)
+
+**Migration 0067**: `workpaper_items` takes the kind `findings_field` (no new table). Its downgrade is refused while such rows exist. The page is behind `SHOW_NEW_FINDINGS`, off. See `findings-page.md`.
+
+- New: `GET` and `PUT /v1/engagements/{id}/findings-fields`, `GET /v1/engagements/{id}/review-trail`.
+- Sign-offs take the page `findings_and_conclusions`, which also has an Accept (`role: "preparer"`) and the stale parts `findings` and `conclusions`.
+- The Sign-offs sheet of the export and the activity log name the page.
+
 ## 2026-12-29: No GWP time horizon is assumed
 
 No migration, no new route. **Recalculated figures can go empty on deploy:** an engagement whose accepted GWP set has `horizon: "Not stated"` shows no figure that needs a GWP until a reviewer picks a horizon and accepts. Stored decisions are not changed. A stated or picked horizon gives the same figures as before.
