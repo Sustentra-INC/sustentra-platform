@@ -70,8 +70,7 @@ describe("the sign-off routes (demo backend, comments-and-signoff.md)", () => {
     expect(now.get("page|methodology_review")).toMatchObject({ signed: true, stale: true, stale_reason: "methodology", stale_parts: ["methodology"] });
     expect(now.get("verification_block|scope1")).toMatchObject({ stale: true, stale_parts: ["methodology"] });
 
-    // Sign again: cancel, then sign. A value accepted afterwards leaves the page alone.
-    await post(PAGE, "cancel");
+    // Sign again is one "sign". A value accepted afterwards leaves the page alone.
     await post(PAGE, "sign");
     const values = [{ id: "v1", reviewState: "to_review", value: "1" }] as unknown as ReviewValue[];
     setDemoValues(values); // the first hand-over is not a change
@@ -158,7 +157,7 @@ describe("the Review button", () => {
     const confirm = screen.getByRole("group", { name: "Sign Methodology review off again?" });
     expect(confirm).toHaveTextContent("Sign this off again?");
     fireEvent.click(within(confirm).getByRole("button", { name: "Sign again" }));
-    // Cancel, then sign: the fresh pill, with nothing stale left.
+    // One request, recorded as a cancel and a sign: the fresh pill, with nothing stale left.
     await waitFor(async () => {
       const history = await demoApi<{ items: { action: string }[] }>(`/engagements/${E}/signoffs/history`);
       expect(history.items).toHaveLength(3);
@@ -169,7 +168,7 @@ describe("the Review button", () => {
     expect(history.items.map((h) => h.action)).toEqual(["signed", "cancelled", "signed"]);
   }, 20000);
 
-  it("shows the unsigned state and the error when the sign after the cancel fails", async () => {
+  it("keeps the earlier review and says so when Sign again fails", async () => {
     await post(PAGE, "sign");
     bumpDemoPart("methodology");
     const failing = (t: SignoffTarget, action: "sign" | "cancel") =>
@@ -181,9 +180,9 @@ describe("the Review button", () => {
     );
     fireEvent.click(await screen.findByRole("button", { name: "Sign Methodology review off again" }, SOON));
     fireEvent.click(within(screen.getByRole("group")).getByRole("button", { name: "Sign again" }));
-    expect(await screen.findByRole("button", { name: "Review Methodology review: sign off as reviewer" }, SOON)).toBeInTheDocument();
-    expect(screen.getByRole("alert")).toHaveTextContent("The sign-off wasn't saved. Try again.");
-    expect(screen.queryByText(/^Reviewed by /)).toBeNull();
+    expect(await screen.findByRole("alert", {}, SOON)).toHaveTextContent("The sign-off wasn't saved. Try again.");
+    expect(screen.getByText(/^Reviewed by /)).toBeInTheDocument();
+    expect(screen.getByText("Needs review again")).toBeInTheDocument();
   }, 20000);
 
   it("takes the current state when someone signed first (409 already_signed)", async () => {

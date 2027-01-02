@@ -429,7 +429,8 @@ def company_values(line: Mapping[str, Any] | None, engagement: Mapping[str, Any]
     return out
 
 
-def counted(events: Iterable[Mapping[str, Any]], set_aside: Mapping[str, str]) -> list[dict[str, Any]]:
+def counted(events: Iterable[Mapping[str, Any]], set_aside: Mapping[str, str],
+            history: Iterable[Mapping[str, Any]] | None = None) -> list[dict[str, Any]]:
     """The company events with what a workbook that is set aside (withdrawn, a duplicate, replaced: the rule every document
     follows) no longer gives. ``set_aside``: document id -> why.
 
@@ -442,12 +443,15 @@ def counted(events: Iterable[Mapping[str, Any]], set_aside: Mapping[str, str]) -
     A heat content offered, accepted or typed over while its cell was read as a higher value is not one once the line's
     latest read of its workbook says that cell is a lower value: the earlier suggestion is gone and the record is marked ``SUPERSEDED``.
 
+    ``history``: every company event ever stored, when ``events`` are only the current ones: the current read of a line
+    is one workbook's, and a cell an earlier read of another workbook calls a lower value stays one.
+
     So is a total taken as it was suggested from a workbook whose latest read of it no longer supports it
     (``_no_longer_read``)."""
 
     events = list(events)
     reads = _document_reads(events)
-    lower = _lower_cells(events)
+    lower = _lower_cells(events if history is None else history)
     out: list[dict[str, Any]] = []
     for event in events:
         record = event.get("record")

@@ -142,7 +142,7 @@ def test_its_wrong_twin_does_not(monkeypatch: pytest.MonkeyPatch, answer: str, f
     "Verifiers often use a materiality threshold of 5%.",
     "Location-based Scope 2 uses the average factor of the grid where the electricity is used; market-based uses the "
     "factors of the contracts and certificates the company bought.",
-    "Methane has a higher warming effect than carbon dioxide, roughly twenty-eight times over 100 years.",
+    "In the Fifth Assessment Report, methane warms roughly twenty-eight times more than carbon dioxide over 100 years.",
 ])
 def test_a_general_answer_may_state_a_well_known_figure(answer: str) -> None:
     assert ask_general.answer_refusal(answer) is None

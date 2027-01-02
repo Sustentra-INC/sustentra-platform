@@ -8,6 +8,17 @@
 - Sign-offs take the page `findings_and_conclusions`, which also has an Accept (`role: "preparer"`) and the stale parts `findings` and `conclusions`.
 - The Sign-offs sheet of the export and the activity log name the page.
 
+## The facility list's Accept says who by name (PRO-172, 30 Dec 2026)
+
+No migration, no new route. **No number changes.** `facility_shares` of an accepted list also has `accepted_by_name` and `accepted_by_login`, kept in `settings.facilityShares` by the Accept from now on. An older Accept has neither key. An accepted Methodology decision also has `accepted: {by, at}`, which a Revert restores; `by` and `at` are unchanged. For an older decision the read fills it from the history where that is certain. The export's Method sheet ("Decided by", "Decided at") gives an accepted answer its accepter, as the page does, and leaves both empty where none was kept and a Revert came last. See [methodology-review.md](methodology-review.md).
+
+## 2027-01-01: Older accepts, late fuels and signed figures
+
+No migration, no new route. **Recalculated figures can move on deploy** for records accepted in the older form with a typed facility or address, and for lines saved before another fuel joined them.
+
+- The calculation rules version is raised (`2027-01-01-older-accepts`), so sign-offs made before read "changed since signing" (`stale_parts: ["rules"]`).
+- From now on a signed calculation line also reads as changed when its figure moves, or when the figure cannot be checked. See `comments-and-signoff.md`.
+
 ## 2026-12-29: No GWP time horizon is assumed
 
 No migration, no new route. **Recalculated figures can go empty on deploy:** an engagement whose accepted GWP set has `horizon: "Not stated"` shows no figure that needs a GWP until a reviewer picks a horizon and accepts. Stored decisions are not changed. A stated or picked horizon gives the same figures as before.

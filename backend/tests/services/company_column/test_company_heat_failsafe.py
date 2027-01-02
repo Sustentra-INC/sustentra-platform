@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from backend.app.services.company_column import method, rules
+from backend.app.services.company_column import column, method, rules
 from backend.tests.services.company_column.test_company_column_rules import grid_of
 from backend.tests.services.company_column.test_company_method import (
     PROPANE, T0, T1, T2, T3, cells, read_at, value_event,
@@ -127,3 +127,21 @@ def test_what_an_unconfirmed_decision_leaves_is_only_offered() -> None:
     events = [old(read_at(T0)), value_event("hhv.1", "accepted", T1), read_at(T2, seq=2, document="WB-2")]
     found = method.in_force(events, [], {})[PROPANE]
     assert found.heat is not None and not found.heat.accepted
+
+
+def test_a_lower_value_stays_not_accepted_after_a_second_file_is_read() -> None:
+    """Open flag 264: WB-1's accepted cell, read again as a lower value, then WB-2 read. Only WB-2's read is current."""
+
+    accepted = value_event("hhv.1", "accepted", T1)
+    again = read_at(T2, cells(hhv=None, **{"lhv.1": (0.091, "MMBtu/gal")}), seq=2)
+    cell = again["record"]["found"]["lhv.1"]["source"]
+    accepted["record"]["decision"].update(sheet=cell["sheet"], cell=cell["cell"])
+    second = read_at(T3, cells(hhv=None), seq=3, document="WB-2")
+    history = [read_at(T0), accepted, again, second]
+
+    def status(events: list[dict[str, Any]], **more: Any) -> bool:
+        return "hhv.1" in column.by_line(column.counted(events, {}, **more))[PROPANE]["decisions"]
+
+    assert not status([accepted, again])  # as before the second file
+    assert not status([accepted, second], history=history)
+    assert status([accepted, second])  # the current events alone no longer know the cell is a lower one
