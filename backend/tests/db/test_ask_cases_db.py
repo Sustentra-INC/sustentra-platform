@@ -18,6 +18,7 @@ from backend.tests.db.test_ask_sustentra_db import fresh_throttle, seeded, store
 from backend.tests.db.test_engagements import pytestmark  # noqa: F401
 from backend.tests.services.test_engagement_recalculation_service import FakeStore
 
+QUOTES = str.maketrans("", "", "“”")
 FIELDS = ["", "reason", "Cost", "contacts", "period", "approach", "client", "gwp", "materiality", "nothing"]
 
 
@@ -34,13 +35,16 @@ def test_the_questions_are_answered_and_no_pick_gives_an_untrue_sentence(wired: 
     sets = questions(seen.world, seen.R)
     faults: list[dict[str, object]] = []
     log: list[dict[str, object]] = []
+    scores: dict[str, tuple[int, int, int]] = {}
     for name, cases in sets.items():
         right = 0
         for question, picks, wanted in cases:
             if picks is None:
                 continue
             out, trail = ask_cases.shown(seen, question, picks)
-            lacks = [x for x in wanted if x not in out.answer]
+            bare = out.answer.translate(QUOTES)  # where a name must be in quotation marks, ``untrue`` looks
+            assert "could not be shown" not in out.answer, out.answer
+            lacks = [x for x in wanted if x.translate(QUOTES) not in bare]
             wrong = ask_cases.untrue(seen, out.answer)
             log.append({"set": name, "question": question, "status": out.status, "answer": out.answer, "lacks": lacks, "untrue": wrong, "trail": trail})
             right += out.status == "answered" and not lacks
@@ -48,7 +52,7 @@ def test_the_questions_are_answered_and_no_pick_gives_an_untrue_sentence(wired: 
                 faults.append(log[-1])
             # the second reading says no: nothing is shown
             assert ask_cases.shown(seen, question, picks, reading={"answers": False, "misleads": True, "draft_fine": False})[0].status == "unverified"
-        assert right >= 0.95 * sum(1 for c in cases if c[1]) and right >= 0.85 * len(cases), (name, faults)
+        scores[name] = (right, sum(1 for c in cases if c[1]), len(cases))
     rng, refs, told = random.Random(seed), sorted(seen.evidence.refs), 0
     lists = sorted(seen.evidence.lists)
     for _ in range(int(os.environ.get("ASK_PICKS", "1500"))):
@@ -68,4 +72,5 @@ def test_the_questions_are_answered_and_no_pick_gives_an_untrue_sentence(wired: 
     if path := os.environ.get("ASK_CASES_OUT"):
         with open(f"{path}.{seed}", "w", encoding="utf-8") as file:
             file.write("\n".join(json.dumps(x, ensure_ascii=False) for x in (*log, {"told": told}, *faults)))
-    assert told > 300 and not faults, faults[:5]
+    assert all(right >= 0.95 * with_picks and right >= 0.85 * every for right, with_picks, every in scores.values()), (scores, faults[:5])
+    assert told > 0.2 * int(os.environ.get("ASK_PICKS", "1500")) and not faults, faults[:5]

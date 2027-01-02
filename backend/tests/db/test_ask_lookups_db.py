@@ -137,10 +137,10 @@ def test_each_document_is_told_from_its_own_record(wired: FakeStore, monkeypatch
     body = said(wired, monkeypatch, [DOCS], *(fact(f"doc:{d}") for d in ("KentGas", "TacElec", "TacElecFeb", "Refrig", "Statement")))
     text = body["answer"]
     assert body["status"] == "answered"
-    assert "- 20,000 therms of natural gas for Kent Cannery, January 2025\n- 23,067 therms of natural gas for Kent Cannery, February 2025" in text
-    assert "TacElec.pdf shows 75.5 MWh of electricity for Tacoma Works, January 2025. It is accepted" in text
-    assert "TacElecFeb.pdf shows 10 MWh of electricity for Tacoma Works, February 2025. It is not accepted yet, and it does not count toward the totals." in text
-    assert "64.5 lb of R-404A added for Kent Cannery, 01/10/25" in text
+    assert "- 20,000 therms of natural gas for “Kent Cannery”, January 2025\n- 23,067 therms of natural gas for “Kent Cannery”, February 2025" in text
+    assert "“TacElec.pdf” shows 75.5 MWh of electricity for “Tacoma Works”, January 2025. It is accepted" in text
+    assert "“TacElecFeb.pdf” shows 10 MWh of electricity for “Tacoma Works”, February 2025. It is not accepted yet, and it does not count toward the totals." in text
+    assert "64.5 lb of R-404A added for “Kent Cannery”, 01/10/25" in text
     assert "It states 1,234.6 t CO2e for Scope 1. Its figures are for comparison only and do not count toward the totals. It is not accepted yet." in text
 
 
@@ -167,7 +167,7 @@ VALUES = ("get_document_values", {"document_id": "HM"})
 
 def test_an_answer_names_the_file_it_came_from(wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
     body = said(wired, monkeypatch, [VALUES], fact("doc:HM#p1"), eid=invented(wired))
-    assert body["answer"].startswith("harbor-mill-gas-march.pdf shows 742 MMBtu of natural gas for Tacoma Works, March 2025.")
+    assert body["answer"].startswith("“harbor-mill-gas-march.pdf” shows 742 MMBtu of natural gas for “Tacoma Works”, March 2025.")
     assert "[doc:HM#p1]" in body["answer"] and "harbor-mill-gas-march.pdf" in body["citations"][0]["label"]
 
 
@@ -335,7 +335,7 @@ def test_our_own_messages_and_uploads_are_never_the_clients(wired: FakeStore, mo
     use(monkeypatch, model)
     answer = ask_it(eid, "Did the client answer?").json()["answer"]
     assert "There is no reply from the client." in answer.split("[req:A1]")[0]
-    assert "The client has replied once, with 1 file." in answer.split("[req:A1]")[1] and "KentGas.pdf is marked as uploaded by the client." in answer
+    assert "The client has replied once, with 1 file." in answer.split("[req:A1]")[1] and "“KentGas.pdf” is marked as uploaded by the client." in answer
     held = got[0]
     assert {ref: (r.replies, r.files) for ref, r in held.requests.items()} == {"req:A1": (0, 0), "req:A2": (1, 1), "req:A3": (1, 0)}
     assert [d.by_client for d in held.documents.values()].count(True) == 1 and held.documents["doc:KentGas"].by_client is True

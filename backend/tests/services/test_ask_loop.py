@@ -9,10 +9,11 @@ import pytest
 
 from backend.app.services import ask_sustentra as ask
 from backend.app.services.ask_sustentra import Evidence, Step, ToolCall
-from backend.tests.services.ask_support import GAS, LINE, LOOKUP, SHOWN, Script, call, draft, fact, fake_look, go, reader, step
+from backend.tests.services.ask_support import GAS, LINE, LOOKUP, SHOWN, Script, all_read, call, draft, fact, fake_look, go, reader, step
 
 GOOD = step(fact())
 UNKNOWN = fact("doc:D9#p4")
+LOST = "One part of this answer could not be shown. Ask about it on its own."
 
 
 # --- what is shown --------------------------------------------------------------------------------------------
@@ -42,10 +43,11 @@ def test_sources_are_in_the_answers_order_without_repeats() -> None:
 
 def test_a_list_stands_on_lines_of_its_own_with_its_members_sources() -> None:
     out = go(Script(LOOKUP, step(fact("calc:list:1"), fact(LINE))))
-    assert out.answer.startswith("There is 1 natural gas document. Not counted here: 1 document whose facility, fuel or month is not known. "
-                                 "[calc:list:1]\n\n- gas-jan.pdf: 310 MMBtu")
+    assert out.answer.startswith("There is 1 natural gas document: [calc:list:1]\n\n- “gas-jan.pdf”: 310 MMBtu")
     assert "[doc:D1]" not in out.answer or "doc:D1" in [c["ref"] for c in out.citations]
-    assert out.answer.split("\n\n")[-1].startswith("Natural Gas, Kent")
+    *_, line, last = out.answer.split("\n\n")
+    assert line.startswith("“Natural Gas, Kent”")
+    assert last == "Not counted above, though it may belong there: “scan.pdf” (can't be read)."  # once, at the end
 
 
 # --- what does not fit ------------------------------------------------------------------------------------------
@@ -54,9 +56,17 @@ def test_a_pick_that_does_not_fit_is_sent_back_once_and_then_left_out() -> None:
     trail: list[dict[str, int]] = []
     script = Script(LOOKUP, step(fact(), UNKNOWN))
     out = go(script, trail=trail)
-    assert out.status == "answered" and out.answer == f"{SHOWN} [{GAS}]" and out.model_calls == 4
+    assert out.status == "answered" and out.answer == f"{SHOWN} [{GAS}]\n\n{LOST}" and out.model_calls == 4
     assert "Fact 2" in script.contents[2] and "doc:D9" in script.contents[2]
     assert trail == [{"unfit:record": 1}, {"unfit:record": 1}]
+
+
+def test_the_reader_is_told_how_many_parts_are_missing_and_when_it_is_the_length() -> None:
+    long, other = ask.Problem("too_long", "x"), ask.Problem("unfit:record", "x")
+    assert ask._not_shown([long]) == "One part of this answer could not be shown because it is too long. Ask about it on its own."
+    assert ask._not_shown([long, long]) == "2 parts of this answer could not be shown because they are too long. Ask about each on its own."
+    assert ask._not_shown([long, other]) == "2 parts of this answer could not be shown. Ask about each on its own."
+    assert ask._not_shown([]) == ask._not_shown([ask.Problem("draft:unfit", "x")]) == ""
 
 
 def test_an_answer_that_keeps_failing_shows_nothing() -> None:
@@ -101,9 +111,20 @@ def test_facts_that_do_not_answer_or_mislead_are_sent_back_once_and_then_refused
 
 def test_the_second_reading_gets_the_question_and_the_sentences_as_data() -> None:
     seen: list[dict[str, Any]] = []
-    go(Script(LOOKUP, step(fact(), draft_request=[draft()])), judge=reader(seen=seen))
-    assert seen == [{"prompt": ask.JUDGE_PROMPT, "question": "How much gas did Kent use?", "facts": [{"fact": 1, "text": SHOWN}], "left_out": [],
-                     "draft": "Natural gas bill for Kent, March 2025. Please send the natural gas bill for Kent for March 2025."}]
+    go(Script(LOOKUP, step(fact(), draft_request=[draft()])), judge=reader(seen=seen), held=all_read)
+    assert seen == [{"prompt": ask.JUDGE_PROMPT, "question": "How much gas did Kent use?", "facts": [{"fact": 1, "text": SHOWN}], "left_out": [], "notes": [],
+                     "draft": "Natural gas bill for “Kent”, March 2025. Please send the natural gas bill for “Kent” for March 2025."}]
+
+
+def test_the_second_reading_gets_what_each_list_covers_and_what_it_leaves_out() -> None:
+    seen: list[dict[str, Any]] = []
+    go(Script(LOOKUP, step(fact("calc:list:1", "count"), UNKNOWN, draft_request=[draft()])), judge=reader(seen=seen))
+    [told] = seen
+    [one] = told["facts"]
+    assert one["lists"][0]["fuel"] == "natural gas" and {"facility", "months", "status"} <= set(one["lists"][0])
+    assert "scan.pdf" in str(one["not_counted"]) and "can't be read" in str(one["not_counted"])
+    assert "doc:D9" in str(told["left_out"]) and LOST in told["notes"]
+    assert "No request is drafted. This may already be here: “scan.pdf” (can't be read)." in told["notes"] and not told["draft"]
 
 
 @pytest.mark.parametrize("error", [TimeoutError(), ask.BadReply("invalid"), ask.ModelFailed("unavailable")])
@@ -144,11 +165,11 @@ def test_found_nothing_is_looked_at_once_more_before_it_is_said() -> None:
 # --- drafts -----------------------------------------------------------------------------------------------------
 
 def test_a_draft_is_worded_by_the_server_with_real_recipients_and_a_real_category() -> None:
-    assert go(Script(LOOKUP, step(fact(), draft_request=[draft()]))).draft_request == {
-        "title": "Natural gas bill for Kent, March 2025", "body": "Please send the natural gas bill for Kent for March 2025.",
+    assert go(Script(LOOKUP, step(fact(), draft_request=[draft()])), held=all_read).draft_request == {
+        "title": "Natural gas bill for “Kent”, March 2025", "body": "Please send the natural gas bill for “Kent” for March 2025.",
         "type": "missing_document", "category": "root:documents",
         "recipients": [{"id": "c1", "name": "Dana Ortiz", "email": "dana@example.test"}], "client_contacts": ["c1"]}
-    out = go(Script(LOOKUP, step(fact(), draft_request=[draft(category="cat-ff", recipients=["c9", "lee park", "someone@evil.test"])])))
+    out = go(Script(LOOKUP, step(fact(), draft_request=[draft(category="cat-ff", recipients=["c9", "lee park", "someone@evil.test"])])), held=all_read)
     assert out.draft_request is not None and out.draft_request["category"] is None
     assert [r["id"] for r in out.draft_request["recipients"]] == ["c2"]  # a name resolves to the real contact only
 
@@ -157,7 +178,7 @@ def test_a_draft_is_worded_by_the_server_with_real_recipients_and_a_real_categor
                                    {"ask": "better_copy", "ref": "doc:D1"}, {"start": "before Friday"}])
 def test_a_draft_for_what_is_here_or_unknown_is_dropped_and_the_answer_stays(wrong: dict[str, str]) -> None:
     trail: list[dict[str, int]] = []
-    out = go(Script(LOOKUP, step(fact(), draft_request=[draft(**wrong)])), trail=trail)
+    out = go(Script(LOOKUP, step(fact(), draft_request=[draft(**wrong)])), trail=trail, held=all_read)
     assert out.status == "answered" and out.draft_request is None and trail == [{"draft:unfit": 1}]
 
 
@@ -168,12 +189,12 @@ def test_a_draft_holds_no_words_of_the_model() -> None:
 
 def test_a_draft_the_second_reading_turns_down_is_dropped_and_the_answer_stays() -> None:
     replies = [LOOKUP, step(fact(), draft_request=[draft()])]
-    assert go(Script(*replies)).draft_request is not None
-    out = go(Script(*replies), judge=reader(draft_fine=False))
+    assert go(Script(*replies), held=all_read).draft_request is not None
+    out = go(Script(*replies), judge=reader(draft_fine=False), held=all_read)
     assert out.status == "answered" and out.draft_request is None
     alone = [LOOKUP, step(answerable=False, draft_request=[draft()])]
-    assert go(Script(*alone)).draft_request is not None
-    assert go(Script(*alone), judge=reader(draft_fine=False)).draft_request is None
+    assert go(Script(*alone), held=all_read).draft_request is not None
+    assert go(Script(*alone), judge=reader(draft_fine=False), held=all_read).draft_request is None
 
 
 # --- the loop's bounds ------------------------------------------------------------------------------------------

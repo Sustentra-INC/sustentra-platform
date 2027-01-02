@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Callable
+from dataclasses import replace
 from decimal import Decimal
 from typing import Any
 
@@ -24,8 +25,9 @@ RECORDS = ask_records.Records(
                "doc:D2": ask_records.DocState("scan.pdf", read="halted")},
     gaps=(ask_records.Gap("calc:check:g", "Kent", BILL.tags, ask_records.months_between("2025-01", "2025-12") - {"2025-02"}),),
     sites=("Kent", "Tacoma"), months=ask_records.months_between("2025-01", "2025-12"),
-    setup={"client": "Northwind Foods", "approach": ""})
-SHOWN = "gas-jan.pdf shows 310 MMBtu of natural gas for Kent, February 2025. It is accepted, and it counts toward the totals."
+    setup={"client": ("Northwind Foods",), "approach": ()})
+READ = replace(RECORDS, documents={"doc:D1": RECORDS.documents["doc:D1"]})  # without the file that may be the bill
+SHOWN = "“gas-jan.pdf” shows 310 MMBtu of natural gas for “Kent”, February 2025. It is accepted, and it counts toward the totals."
 
 
 def says(text: str, *refs: str, needs: tuple[int, ...] = ()) -> dict[str, Any]:
@@ -111,6 +113,10 @@ def reader(says_no: Callable[[dict[str, Any]], bool] = lambda row: False, mislea
             {"statement": row["statement"], "follows": not says_no(row)} for row in given["statements"]]})
 
     return judge
+
+
+async def all_read() -> ask_records.Records:
+    return READ
 
 
 def go(script: Any, *, question: str = "How much gas did Kent use?", look: Any = fake_look, limit: Any = never_limited,

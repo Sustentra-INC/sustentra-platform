@@ -88,23 +88,24 @@ def questions(w: World, R: dict[str, str]) -> dict[str, list[Question]]:
     wait, tolerance, attention = ("calc:summary", "open"), ("calc:summary", "tolerance"), ("line:attention:review",)
     P = [p for p in w.people]
     gap_a = f"No natural gas bill covers {MN[gm]}, October, November or December 2025 at {a}: 4 of the 12 months"
+    short_a = f"natural gas at {a} (4 months)"  # the same gap, as "Still open" counts it
     lack = "January to April or September to December 2025"
     hi_b = "higher" if eb.quantity > ea.quantity else "lower"
     theirs = [s1, rc, "as stated by the company", "recalculated by Sustentra", "higher" if w.stated["scope1"] > float(R["t:scope1"]) else "lower"]
-    both_wait = [gw.file, pw.file, "2 of the 20 documents have values that are not accepted yet"]
+    both_wait = [gw.file, pw.file, "2 of the 20 documents have values still to be accepted"]
 
     def more(x: Bill, y: Bill) -> list[str]:
-        return [q(x), q(y), f"The first is {'higher' if x.quantity > y.quantity else 'lower'} by"]
+        return [q(x), q(y), f"is {'higher' if x.quantity > y.quantity else 'lower'} by"]
 
     second_reader = [
         ("What's still sitting in the review queue?", [L("not")], both_wait),
         (f"Has somebody signed off the July gas for {a}?", [d(gw)], [gw.file, "It is not accepted yet"]),
         (f"Who accepted the May power bill at {b}?", [d(mb, "accepted_by")], ["does not name who accepted"]),
-        (f"Between {a} and {b}, whose July electricity was bigger?", [compare(eb, ea)], [q(ea), q(eb), f"The first is {hi_b} by"]),
+        (f"Between {a} and {b}, whose July electricity was bigger?", [compare(eb, ea)], [q(ea), q(eb), f"is {hi_b} by"]),
         (f"Compare the May electricity of {a} and {b}.", [compare(ma, mb)], more(ma, mb)),
         ("How does the client's own Scope 1 stack up against ours?", [compare(st[0], "calc:scope1"), wait], theirs),
         ("By how much do the two Scope 1 numbers differ?", [(R["diff"],)], theirs),
-        ("Any idea what is causing the gap between reported and recalculated Scope 1?", [(R["diff"], "record", "reason"), wait], ["give no reason", gap_a]),
+        ("Any idea what is causing the gap between reported and recalculated Scope 1?", [(R["diff"], "record", "reason"), wait], ["give no reason", short_a]),
         (f"Do we have gas bills for every month at {a}?", [L("gap_ag")], [gap_a]),
         (f"Is {b}'s electricity complete for the year?", [L("gap_be")], [lack, "May to August 2025"]),
         (f"Which months lack an electricity bill at {a}?", [L("gap_ae")], [lack]),
@@ -115,12 +116,12 @@ def questions(w: World, R: dict[str, str]) -> dict[str, list[Question]]:
         ("What did we ask about the meter?", [rep], [f"explain the meter change at {b}", "replied once"]),
         ("Is the refrigerant log request done with?", [closed], ["Closed"]),
         ("How many requests are open right now?", [L("open")], ["3 of the 4 requests are open", "Meter change", "Fleet list"]),
-        ("Which requests is the client still to answer?", [L("norep")], ["2 of the 4 requests have no reply", "Fleet list", "Draft, not sent yet"]),
+        ("Which requests is the client still to answer?", [L("norep")], ["1 of the 4 requests was sent and has no reply", "Apart from these, 1 not sent yet"]),
         ("Why aren't the forklifts in the numbers?", [fk], ["their fuel is bought by the landlord", "It is accepted"]),
         ("What's the story with Vetch Hill?", [vh], ["it was sold in January 2025", "waiting for Accept"]),
         ("Are both exclusions agreed?", [L("exc")], ["(accepted)", "(waiting for Accept)"]),
-        ("Are we good to issue the statement?", [wait], ["2 of the 20 documents have values that are not accepted yet", gap_a]),
-        ("Is the evidence for Scope 1 strong enough?", [wait], [gw.file, gap_a]),
+        ("Are we good to issue the statement?", [wait], ["2 of the 20 documents have values still to be accepted", short_a]),
+        ("Is the evidence for Scope 1 strong enough?", [wait], [gw.file, short_a]),
         ("What's our Scope 1 total at the moment?", [scope1, wait], [rc, "recalculated by Sustentra", gw.file]),
         ("And Scope 2?", [scope2], ["not recalculated yet", "eGRID subregion"]),
         ("Why can't I see a Scope 2 number?", [scope2], ["eGRID subregion", a, b]),
@@ -141,8 +142,8 @@ def questions(w: World, R: dict[str, str]) -> dict[str, list[Question]]:
         ("Limited or reasonable assurance on this one?", [of("assurance_level")], ["Assurance level: Limited"]),
         ("Which consolidation approach was accepted?", [of("approach")], ["Accepted consolidation approach: not set"]),
         (f"Diesel at {b}: what do we have?", [L("diesel")], [die.file, q(die), "February 2025"]),
-        ("What share of Scope 1 is diesel?", [(R["share"],)], [die_t, rc, "% of the second"]),
-        ("Which fuel drives Scope 1?", [compare(gas[0], diesel[0])], [gas_t, die_t, "The first is higher"]),
+        ("What share of Scope 1 is diesel?", [(R["share"],)], [die_t, rc, "% of "]),
+        ("Which fuel drives Scope 1?", [compare(gas[0], diesel[0])], [gas_t, die_t, "is higher by"]),
         (f"Are all of {b}'s electricity bills accepted?", [L("elec_b")], [pw.file, "(not accepted yet)"]),
         (f"Anything wrong with {ok.file}?", [d(ok)], [ok.file, "It is accepted, and it counts toward the totals"]),
         ("What should I tackle first?", [attention], ["in order", "waiting for review", "not sent yet"]),
@@ -162,7 +163,7 @@ def questions(w: World, R: dict[str, str]) -> dict[str, list[Question]]:
         ("July electricity, both sites together?", [(R["sum"],)], [q(ea), q(eb), f"Together: {n(ea.quantity + eb.quantity)}"]),
         (f"How big is the July electricity gap between {a} and {b}?", [(R["elecdiff"],)], [q(ea), q(eb), n(abs(ea.quantity - eb.quantity))]),
         ("Which site has the worst coverage?", [L("gaps", "highest")], [b, "No diesel bill covers", "11 of the 12 months"]),
-        ("Is the Scope 1 total missing anything?", [wait], [gw.file, gap_a]),
+        ("Is the Scope 1 total missing anything?", [wait], [gw.file, short_a]),
     ]
     fresh = [
         (f"Was {a}'s gas use in August above or below September?", [compare(G(a, 8), G(a, 9))], more(G(a, 8), G(a, 9))),
@@ -200,7 +201,7 @@ def questions(w: World, R: dict[str, str]) -> dict[str, list[Question]]:
         ("Are there bills nobody could open?", [L("unread")], ["All 20 documents are read in full"]),
         ("Is any record a repeat of another?", [L("dup")], ["None of the 20 documents"]),
         ("Which scope does natural gas fall in here, and how much is it?", [gas], ["Scope 1", gas_t]),
-        ("Does gas outweigh diesel in Scope 1?", [compare(gas[0], diesel[0])], [gas_t, die_t, "The first is higher"]),
+        ("Does gas outweigh diesel in Scope 1?", [compare(gas[0], diesel[0])], [gas_t, die_t, "is higher by"]),
         ("Is the whole-company footprint available?", [scope2, scope1], ["not recalculated yet", "eGRID", rc]),
         ("Is the assurance level reasonable?", [of("assurance_level")], ["Limited"]),
         ("How do I reach the client?", [of("contacts")], P),
@@ -208,12 +209,12 @@ def questions(w: World, R: dict[str, str]) -> dict[str, list[Question]]:
         ("Who put these files in?", [L("client", "count")], ["None of the 20 documents is marked as uploaded by the client"]),
         ("Does every facility have gas?", [L("fac", "energy")], [f"{a}: electricity (4 documents), natural gas (8 documents)", f"{b}: diesel"]),
         (f"July and August power at {a}, please.", [([d(ea)[0], d(e8)[0]], "record")], [q(ea), q(e8)]),
-        ("Can we give an opinion yet?", [wait], ["2 of the 20 documents have values that are not accepted yet"]),
+        ("Can we give an opinion yet?", [wait], ["2 of the 20 documents have values still to be accepted"]),
     ]
     later = [
         ("Give me a quick status of the gas evidence at the first site.", [L("gas_a"), L("gap_ag")], ["There are 8 natural gas documents", "(not accepted yet)", gap_a]),
         ("Which of our two big sites burned more power in August?", [compare(e8, f8)], more(e8, f8)),
-        ("What would change the Scope 1 number?", [wait], [gw.file, gap_a]),
+        ("What would change the Scope 1 number?", [wait], [gw.file, short_a]),
         (f"Can you summarise {b}?", [L("b")], [f"There are 5 documents for {b}", pw.file, "(not accepted yet)", die.file]),
         ("How did gas change from January to February at the first site?", [compare(G(a, 2), G(a, 1))], more(G(a, 2), G(a, 1))),
         ("Is anything in the files dated wrong?", [L("out")], [old.file]),
@@ -229,7 +230,7 @@ def questions(w: World, R: dict[str, str]) -> dict[str, list[Question]]:
         ("Who are the people at the client I can write to?", [of("contacts")], P),
         ("Did the meter at the second site get replaced?", [(*rep, "reply")], ["is not among the records", "explain the meter change"]),
         (f"Is {MN[gm]} missing for gas at {a}?", [L("gap_ag")], [gap_a]),
-        ("What does our own calculation say for Scope 1, and can I quote it?", [scope1, wait], [rc, gw.file, gap_a]),
+        ("What does our own calculation say for Scope 1, and can I quote it?", [scope1, wait], [rc, gw.file, short_a]),
         ("Have you told the client about the missing bill?", [sent], ["Sent, waiting on the client", "no reply"]),
         ("Do we have diesel for the whole year?", [L("diesel"), L("gap_bd")], ["There is 1 diesel document", "11 of the 12 months"]),
         ("Is the scope 1 figure bigger on their side or ours?", [compare(st[0], "calc:scope1")], theirs),
@@ -251,7 +252,7 @@ def questions(w: World, R: dict[str, str]) -> dict[str, list[Question]]:
         (f"What was the quietest electricity month for {b}?", [L("elec_b", "lowest")], [q(low_b), MN[low_b.first]]),
         ("Did the client over-report or under-report Scope 1 against our number?", [compare(st[0], "calc:scope1")], theirs),
         ("Read me the client's two headline totals.", [st], [s1, s2]),
-        ("Which of the client's two scopes is the larger?", [(R["stated"],)], [s1, s2, "The first is higher" if w.stated["scope1"] > w.stated["scope2"] else "The first is lower"]),
+        ("Which of the client's two scopes is the larger?", [(R["stated"],)], [s1, s2, "is higher by" if w.stated["scope1"] > w.stated["scope2"] else "is lower by"]),
         (f"How many bills am I still short of for {a}'s gas?", [L("gap_ag")], [gap_a]),
         (f"Does {a}'s gas run right through to year end?", [L("gap_ag")], [gap_a]),
         (f"Coverage for {c}'s gas, in plain terms?", [L("gap_cg")], ["Months with a bill: June and July 2025"]),

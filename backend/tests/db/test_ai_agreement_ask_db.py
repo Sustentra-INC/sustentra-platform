@@ -99,7 +99,7 @@ def test_the_lookups_return_the_state_and_the_other_value(wired: FakeStore, monk
     assert '"ai_check":"agree"' in seen  # the fuel type
     assert '"ai_disagrees_open":1' in seen  # the tree's document row
     assert '"ai_disagrees_by_month":{"2025-01":1}' in seen  # the schedule's month
-    assert model.answer.startswith("Activity quantity in gas-bill-0.pdf: 310 MMBtu (not accepted yet; a second reading by Sustentra's AI read 6,939.6 therms)")
+    assert model.answer.startswith("Activity quantity in “gas-bill-0.pdf”: 310 MMBtu (not accepted yet; a second reading by Sustentra's AI read 6,939.6 therms)")
     assert "ai_check" in model.systems[0] and "not an acceptance" in model.systems[0]
 
 

@@ -362,4 +362,4 @@ def test_the_answer_itself_says_what_is_missing() -> None:
                     step(fact("calc:worked:1")))
     out = go(script, look=fake)
     assert out.status == "answered"
-    assert out.answer == "A: 1 t CO2e. B: 4 t CO2e. The first is 25% of the second. [calc:worked:1]\n\nNot complete: 1 item needs input."
+    assert out.answer == "A: 1 t CO2e. B: 4 t CO2e. A is 25% of B. [calc:worked:1]\n\nNot complete: 1 item needs input."

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import calendar
 import re
+from dataclasses import replace
 from decimal import Decimal
 from typing import Any
 
@@ -11,7 +12,7 @@ import pytest
 
 from backend.app.services import ask_records, ask_sentences, ask_tools
 from backend.app.services.ask_records import Asked, DocState, Gap, Records, Value
-from backend.app.services.ask_sentences import Unfit
+from backend.app.services.ask_sentences import NoDraft, Unfit
 from backend.app.services.ask_sustentra import Evidence, Figure, Ref, Worked
 
 YEAR = ask_records.months_between("2025-01", "2025-12")
@@ -44,9 +45,9 @@ RECORDS = Records(
               "req:c": Asked(3, frozenset({"awaiting_review"}), "Meter", "Please explain.", 2, 1), "req:d": Asked(4, frozenset({"closed"}), "Log", "", 1),
               "req:e": Asked(None, frozenset({"withdrawn"}), "Old")},
     exclusions={"meth:exclusion:a": ("accepted", "Forklifts are left out."), "meth:exclusion:b": ("waiting", "Reno is left out.")},
-    gaps=(Gap("calc:check:1", "Kent", GAS, frozenset({"2025-02", "2025-11", "2025-12"}), "x"), Gap("calc:check:2", "Reno", GAS, YEAR, "x"),
+    gaps=(Gap("calc:check:1", "Kent", GAS, frozenset({"2025-02", "2025-04", "2025-11", "2025-12"}), "x"), Gap("calc:check:2", "Reno", GAS, YEAR, "x"),
           Gap("calc:check:3", "Kent", POWER, frozenset({"2025-04"}), "No bill covers Apr 2025 for account 77.", whole=False)),
-    sites=("Kent", "Reno"), months=YEAR, setup={"client": "Northwind", "approach": "", "contacts": "Dana Ortiz (dana@client.test)"})
+    sites=("Kent", "Reno"), months=YEAR, setup={"client": ("Northwind",), "approach": (), "contacts": ("Dana Ortiz",), "materiality": ("5% of total",)})
 
 
 def held(*lists: dict[str, str]) -> Evidence:
@@ -71,22 +72,22 @@ def told(ref: str | list[str], show: str = "record", field: str = "", evidence: 
 # --- documents --------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize(("which", "text"), [
-    ("one", "one.pdf shows 3,042.25 MMBtu of natural gas for Kent, January 2025. It is accepted, and it counts toward the totals."),
-    ("two", "two.pdf shows 20 MMBtu of natural gas for Kent, June and July 2025 together. It is accepted, and it counts toward the totals."),
-    ("waits", "waits.pdf shows 5 MMBtu of natural gas for Kent, March 2025. It is not accepted yet, and it does not count toward the totals."),
-    ("old", "old.pdf shows 7 MMBtu of natural gas for Kent, December 2024. It is accepted, and it counts toward the totals. "
+    ("one", "“one.pdf” shows 3,042.25 MMBtu of natural gas for “Kent”, January 2025. It is accepted, and it counts toward the totals."),
+    ("two", "“two.pdf” shows 20 MMBtu of natural gas for “Kent”, June and July 2025 together. It is accepted, and it counts toward the totals."),
+    ("waits", "“waits.pdf” shows 5 MMBtu of natural gas for “Kent”, March 2025. It is not accepted yet, and it does not count toward the totals."),
+    ("old", "“old.pdf” shows 7 MMBtu of natural gas for “Kent”, December 2024. It is accepted, and it counts toward the totals. "
             "It has dates outside the reporting period: December 2024."),
-    ("aside", "aside.pdf shows 9 MMBtu of natural gas for Kent, April 2025. It is accepted, and it does not count toward the totals. It is set aside."),
-    ("twin", "twin.pdf shows 8 MMBtu of natural gas for Kent, May 2025. It is accepted, and it counts toward the totals. "
+    ("aside", "“aside.pdf” shows 9 MMBtu of natural gas for “Kent”, April 2025. It is accepted, but it does not count toward the totals. It is set aside."),
+    ("twin", "“twin.pdf” shows 8 MMBtu of natural gas for “Kent”, May 2025. It is accepted, and it counts toward the totals. "
              "A quality check flags it as a possible duplicate or overlap."),
-    ("half", "half.pdf shows 2 quantities:\n\n- 1 MMBtu of natural gas for Kent, August 2025\n- 2 MMBtu of natural gas for Kent, September 2025\n\n"
+    ("half", "“half.pdf” shows 2 quantities:\n\n- 1 MMBtu of natural gas for “Kent”, August 2025\n- 2 MMBtu of natural gas for “Kent”, September 2025\n\n"
              "Some of its values are accepted and some are not, and only some of its quantities count toward the totals."),
-    ("loose", "loose.pdf shows 4 MMBtu, with no dates given. It is accepted, and it does not count toward the totals."),
-    ("bad", "No quantity was read from bad.pdf. It can't be read."),
-    ("part", "part.pdf shows 3 MMBtu of natural gas for Kent, October 2025. It is accepted, and it counts toward the totals. It was only partly read."),
-    ("new", "No quantity was read from new.pdf. It has not been read yet."),
-    ("parent", "No quantity was read from parent.pdf. It was split into separate documents."),
-    ("statement", "statement.xlsx is a document the company prepared. It states 1,200.5 t CO2e for Scope 1 and 300 t CO2e for Scope 2 (basis not stated). "
+    ("loose", "“loose.pdf” shows 4 MMBtu, fuel not known, facility not known, no dates given. It is accepted, but it does not count toward the totals."),
+    ("bad", "No quantity was read from “bad.pdf”. It can't be read."),
+    ("part", "“part.pdf” shows 3 MMBtu of natural gas for “Kent”, October 2025. It is accepted, and it counts toward the totals. It was only partly read."),
+    ("new", "No quantity was read from “new.pdf”. It has not been read yet."),
+    ("parent", "No quantity was read from “parent.pdf”. It was split into separate documents."),
+    ("statement", "“statement.xlsx” is a document the company prepared. It states 1,200.5 t CO2e for Scope 1 and 300 t CO2e for Scope 2 (basis not stated). "
                   "Its figures are for comparison only and do not count toward the totals. It is accepted."),
 ])
 def test_a_document(which: str, text: str) -> None:
@@ -96,17 +97,17 @@ def test_a_document(which: str, text: str) -> None:
 def test_a_period_that_is_not_of_whole_months_is_given_by_its_dates() -> None:
     records = Records(documents={"doc:one": DocState("a.pdf", (Value(Decimal(3), "kWh", True, True, "2025-01-16", "2025-02-15", "Kent", "electricity"),), (True,))})
     text = ask_sentences.write("record", ["doc:one"], "", held(), records)[0].text
-    assert text.startswith("a.pdf shows 3 kWh of electricity for Kent, 01/16/25 to 02/15/25.")
+    assert text.startswith("“a.pdf” shows 3 kWh of electricity for “Kent”, 01/16/25 to 02/15/25.")
 
 
 def test_who_accepted_it_and_who_uploaded_it() -> None:
-    assert told("doc:one", "accepted_by") == "The accepted values of one.pdf were accepted or corrected by Ana Vale and Bo Reed."
-    assert told("doc:two", "accepted_by") == "two.pdf has accepted values, and its record does not name who accepted them."
-    assert told("doc:waits", "accepted_by") == "waits.pdf is not accepted yet."
+    assert told("doc:one", "accepted_by") == "The accepted values of “one.pdf” were accepted or corrected by “Ana Vale” and “Bo Reed”."
+    assert told("doc:two", "accepted_by") == "“two.pdf” has accepted values, and its record does not name who accepted them."
+    assert told("doc:waits", "accepted_by") == "“waits.pdf” is not accepted yet."
     assert told("doc:half", "accepted_by").endswith("Some of its values are not accepted yet.")
-    assert told("doc:bad", "accepted_by") == "No values were read from bad.pdf, so there is nothing to accept."
-    assert told("doc:half", "uploaded_by") == "half.pdf is marked as uploaded by the client."
-    assert told("doc:one", "uploaded_by") == "one.pdf is not marked as uploaded by the client."
+    assert told("doc:bad", "accepted_by") == "No values were read from “bad.pdf”, so there is nothing to accept."
+    assert told("doc:half", "uploaded_by") == "“half.pdf” is marked as uploaded by the client."
+    assert told("doc:one", "uploaded_by") == "“one.pdf” is not marked as uploaded by the client."
 
 
 def test_one_value_of_a_document() -> None:
@@ -116,10 +117,10 @@ def test_one_value_of_a_document() -> None:
     evidence.rows["doc:one#p1"] = [{"field": "Supplier", "value": "Acme [x]", "review_state": "accepted"},
                                    {"field": "Activity quantity", "value": 3042.25, "unit": "MMBtu", "review_state": "needs_review", "ai_check": "disagree",
                                     "ai_read": 3042, "ai_read_unit": "MMBtu", "as_read": "3.042,25"}]
-    assert told("doc:one", "value", "supplier", evidence) == "Supplier in one.pdf: Acme (x) (accepted)."
+    assert told("doc:one", "value", "supplier", evidence) == "Supplier in “one.pdf”: “Acme (x)” (accepted)."
     assert told("doc:one", "value", "Activity quantity", evidence) == (
-        "Activity quantity in one.pdf: 3,042.25 MMBtu (not accepted yet; read as 3.042,25; a second reading by Sustentra's AI read 3,042 MMBtu).")
-    assert told("doc:one", "value", "Cost", evidence) == "No cost was read from one.pdf."
+        "Activity quantity in “one.pdf”: 3,042.25 MMBtu (not accepted yet; read as 3.042,25; a second reading by Sustentra's AI read 3,042 MMBtu).")
+    assert told("doc:one", "value", "Cost", evidence) == "No cost was read from “one.pdf”."
     with pytest.raises(Unfit, match="Activity quantity, Supplier"):
         told("doc:one", "value", "Colour", evidence)
 
@@ -127,13 +128,15 @@ def test_one_value_of_a_document() -> None:
 # --- lists --------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize(("asked", "text"), [
-    ({"what": "documents"}, "There are 13 documents."),
-    ({"what": "documents", "facility": "Kent", "fuel": "natural gas", "month": "2025-01"}, "There is 1 natural gas document for Kent, January 2025."),
+    ({"what": "documents"}, "There are 13 documents. Set aside: “aside.pdf”."),
+    ({"what": "documents", "facility": "Kent", "fuel": "natural gas", "month": "2025-01"}, "There is 1 natural gas document for “Kent”, January 2025."),
     ({"what": "documents", "state": "set_aside"}, "1 of the 13 documents is set aside."),
     ({"what": "documents", "state": "from_the_client"}, "1 of the 13 documents is marked as uploaded by the client."),
-    ({"what": "documents", "facility": "Kent", "month": "2025-01", "state": "set_aside"}, "The one document for Kent, January 2025, is not set aside."),
-    ({"what": "documents", "facility": "Kent", "month": "2025-01", "state": "accepted"}, "The one document for Kent, January 2025, is accepted."),
-    ({"what": "requests"}, "There are 5 requests."), ({"what": "requests", "state": "closed"}, "2 of the 5 requests are closed."),
+    ({"what": "documents", "facility": "Kent", "month": "2025-01", "state": "set_aside"}, "The one document for “Kent”, January 2025, is not set aside."),
+    ({"what": "documents", "facility": "Kent", "month": "2025-01", "state": "accepted"}, "The one document for “Kent”, January 2025, is accepted."),
+    ({"what": "requests"}, "There are 5 requests."), ({"what": "requests", "state": "closed"}, "1 of the 5 requests is closed. Apart from these, 1 withdrawn."),
+    ({"what": "requests", "state": "withdrawn"}, "1 of the 5 requests is withdrawn."),
+    ({"what": "requests", "state": "not_replied"}, "1 of the 5 requests was sent and has no reply from the client. Apart from these, 1 withdrawn and 1 not sent yet."),
     ({"what": "requests", "state": "replied"}, "2 of the 5 requests have a reply from the client."),
     ({"what": "exclusions", "state": "not_accepted"}, "1 of the 2 exclusions is waiting for Accept."),
     ({"what": "facilities"}, "The engagement has 2 facilities."),
@@ -146,13 +149,15 @@ def test_every_state_reads_for_one_for_several_and_for_none() -> None:
     for what, states in ask_records.STATES.items():
         assert set(ask_sentences._STATES[what]) == set(states)
         for one, several, denied in ask_sentences._STATES[what].values():
-            assert one.split()[0] in ("is", "has") and several.split()[0] in ("are", "have") and denied.split()[0] in ("is", "has") and one != denied
+            assert one.split()[0] in ("is", "has", "was", "does", "counts") and several.split()[0] in ("are", "have", "were", "do", "count") and (not denied or denied.split()[0] in ("is", "has", "does", "counts")) and one != denied
 
 
 def test_none_of_a_no_is_said_as_all_of_its_opposite() -> None:
     evidence = held({"what": "requests", "state": "not_replied"})
     evidence.lists["calc:list:1"] = ask_records.Listed("requests", 0, 5, of={"status": "not_replied"})
-    assert told("calc:list:1", "count", evidence=evidence) == "All 5 requests have a reply from the client."
+    assert told("calc:list:1", "count", evidence=evidence).startswith("No request that was sent is still without a reply from the client.")
+    evidence.lists["calc:list:1"] = ask_records.Listed("documents", 0, 5, of={"status": "not_in_totals"})
+    assert told("calc:list:1", "count", evidence=evidence) == "All 5 documents count toward the totals."
 
 
 def test_values_of_an_earlier_read_are_said_to_be_of_it() -> None:
@@ -163,74 +168,100 @@ def test_values_of_an_earlier_read_are_said_to_be_of_it() -> None:
 
 def test_a_rejected_value_is_said_to_be_rejected() -> None:
     records = Records(documents={"doc:one": DocState("a.pdf", rejected=2)})
-    assert ask_sentences.write("record", ["doc:one"], "", held(), records)[0].text == "a.pdf has no quantity in use. 2 of its values were rejected."
-    assert ask_sentences.write("accepted_by", ["doc:one"], "", held(), records)[0].text == "The values read from a.pdf were rejected."
+    assert ask_sentences.write("record", ["doc:one"], "", held(), records)[0].text == "No quantity was read from “a.pdf”. 2 of its values were rejected."
+    assert ask_sentences.write("accepted_by", ["doc:one"], "", held(), records)[0].text == "The values read from “a.pdf” were rejected."
+    gone = replace(gas(5, 3, accepted=False), rejected=True)
+    records = Records(documents={"doc:one": DocState("a.pdf", rejected=1, dropped=(gone,), tags=GAS, sites=frozenset({"Kent"}))}, sites=("Kent",), months=YEAR)
+    assert ask_sentences.write("record", ["doc:one"], "", held(), records)[0].text == (
+        "“a.pdf” shows 5 MMBtu of natural gas for “Kent”, March 2025. This quantity was rejected, so the document does not count toward the totals.")
 
 
 def test_a_gap_the_documents_contradict_is_quoted_from_the_check() -> None:
     records = Records(documents={"doc:one": doc("one.pdf", gas(5, 3))}, gaps=(Gap("calc:check:1", "Kent", GAS, YEAR, "No bill covers 2025."),), sites=("Kent",), months=YEAR)
-    assert ask_sentences.write("record", ["calc:check:1"], "", held(), records)[0].text == "Quality check: No bill covers 2025."
+    assert ask_sentences.write("record", ["calc:check:1"], "", held(), records)[0].text == "Quality check: “No bill covers 2025.”"
 
 
 def test_the_members_of_a_list_and_what_it_leaves_out() -> None:
     text = told("calc:list:1", "list", evidence=held({"what": "documents", "fuel": "natural gas", "month": "2025-01..2025-03"}))
-    assert text == ("There are 2 natural gas documents, January to March 2025. Not counted here: 3 documents whose facility, fuel or month is not known.\n\n"
-                    "- one.pdf: 3,042.25 MMBtu of natural gas for Kent, January 2025 [doc:one]\n"
-                    "- waits.pdf: 5 MMBtu of natural gas for Kent, March 2025 (not accepted yet) [doc:waits]")
+    assert text == ("There are 2 natural gas documents, January to March 2025:\n\n"
+                    "- “one.pdf”: 3,042.25 MMBtu of natural gas for “Kent”, January 2025 [doc:one]\n"
+                    "- “waits.pdf”: 5 MMBtu of natural gas for “Kent”, March 2025 (not accepted yet) [doc:waits]")
     assert "- Request 3, “Meter”: Response received [req:c]" in told("calc:list:1", "list", evidence=held({"what": "requests"}))
     assert "- “Reno is left out.” (waiting for Accept) [meth:exclusion:b]" in told("calc:list:1", "list", evidence=held({"what": "exclusions"}))
-    assert told("calc:list:1", "list", evidence=held({"what": "facilities"})) == "The engagement has 2 facilities: Kent and Reno."
+    assert told("calc:list:1", "list", evidence=held({"what": "facilities"})) == "The engagement has 2 facilities: “Kent” and “Reno”."
 
 
 def test_a_long_list_gives_its_count_alone(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ask_sentences, "MAX_MEMBERS", 5)
     text = told("calc:list:1", "list", evidence=held({"what": "documents"}))
-    assert text == "There are 13 documents. That is too many to list here."
+    assert text == "There are 13 documents. That is too many to list here. Set aside: “aside.pdf”."
 
 
 def test_months_without_a_bill() -> None:
-    kent = ("No natural gas bill covers February, November or December 2025 at Kent: 3 of the 12 months of the reporting period. "
-            "Months with a bill: January and March to October 2025. Not counted here: 3 documents whose facility, fuel or month is not known.")
+    kent = ("No natural gas bill covers February, April, November or December 2025 at “Kent”: 4 of the 12 months of the reporting period. "
+            "Months with a bill: January, March and May to October 2025. Here but not counted: “aside.pdf” (April 2025, set aside).")
     one = held({"what": "missing_months", "facility": "Kent", "fuel": "natural gas"})
-    assert told("calc:list:1", "list", evidence=one) == told("calc:list:1", "count", evidence=one) == told("calc:check:1") == kent
-    assert told("calc:check:3") == "Quality check: No bill covers Apr 2025 for account 77."  # of one account: never said of the facility
+    assert told("calc:check:1") == kent
+    assert told("calc:list:1", "list", evidence=one) == told("calc:list:1", "count", evidence=one) == (
+        f"Months without a bill (natural gas, “Kent”):\n\n- {kent} [calc:check:1]")
+    assert told("calc:check:3") == "Quality check: “No bill covers Apr 2025 for account 77.”"  # of one account: never said of the facility
+    reno = "No natural gas bill covers January to December 2025 at “Reno”: 12 of the 12 months of the reporting period. [calc:check:2]"
     most = told("calc:list:1", "highest", evidence=held({"what": "missing_months", "fuel": "natural gas"}))
-    assert most.startswith("The most months without a bill:\n\n- No natural gas bill covers January to December 2025 at Reno: 12 of the 12 months of the reporting period. "
-                           "Not counted here: 3 documents whose facility, fuel or month is not known. [calc:check:2]")
+    assert most == f"The most months without a bill (natural gas, all facilities):\n\n- {reno}"
+    may = told("calc:list:1", "list", evidence=held({"what": "missing_months", "month": "2025-05"}))
+    assert may == f"Months without a bill (all fuels, all facilities, only where May 2025 is missing):\n\n- {reno}"
     none = told("calc:list:1", "list", evidence=held({"what": "missing_months", "facility": "Reno", "fuel": "diesel"}))
-    assert none == "The quality checks name no missing months of diesel at Reno. There are no diesel documents for Reno. " \
-                   "Not counted here: 2 documents whose facility, fuel or month is not known."
+    assert none == "There are no diesel documents for “Reno”, so no quality check looks for missing months of diesel at “Reno”."
+    full = told("calc:list:1", "list", evidence=held({"what": "missing_months", "facility": "Kent", "fuel": "natural gas", "month": "2025-01"}))
+    assert full == "The quality checks name no missing months of natural gas at “Kent” in January 2025."
 
 
 def test_what_a_list_adds_up_to_and_what_is_left_out_of_it() -> None:
-    text = told("calc:list:1", "sum", evidence=held({"what": "documents", "facility": "Kent", "fuel": "natural gas"}))
-    assert text.startswith("The natural gas documents for Kent add up to 3,073.25 MMBtu accepted and 7 MMBtu not accepted yet.")
-    assert "Not added, as set aside or flagged as a possible duplicate or overlap: aside.pdf and twin.pdf." in text
-    assert "This includes dates outside the reporting period: old.pdf." in text
-    june = told("calc:list:1", "sum", evidence=held({"what": "documents", "facility": "Kent", "fuel": "natural gas", "month": "2025-06..2025-08"}))
-    assert june.startswith("The natural gas documents for Kent, June to August 2025, add up to 21 MMBtu accepted.")
-    wide = told("calc:list:1", "sum", evidence=held({"what": "documents", "facility": "Kent", "fuel": "natural gas", "month": "2025-07..2025-11"}))
-    assert "Not added, as they also cover other months: two.pdf." in wide and "None of them gives a quantity for November 2025." in wide
+    kent = {"what": "documents", "facility": "Kent", "fuel": "natural gas"}
+    assert told("calc:list:1", "sum", evidence=held(kent)) == (
+        "6 of the 8 natural gas documents for “Kent” add up to 3,073.25 MMBtu accepted and 7 MMBtu not accepted yet. Not added: “aside.pdf” (9 MMBtu, April 2025; "
+        "set aside) and “twin.pdf” (8 MMBtu, May 2025; flagged as a possible duplicate or overlap). Added with dates outside the reporting period: “old.pdf”. "
+        "No dated quantity for February, November or December 2025.")
+    assert told("calc:list:1", "sum", evidence=held({**kent, "month": "2025-06..2025-08"})) == (
+        "The natural gas documents for “Kent”, June to August 2025, add up to 21 MMBtu accepted.")
+    assert told("calc:list:1", "sum", evidence=held({**kent, "month": "2025-07..2025-11"})) == (
+        "2 of the 3 natural gas documents for “Kent”, July to November 2025, add up to 4 MMBtu accepted and 2 MMBtu not accepted yet. "
+        "Not added: “two.pdf” (20 MMBtu, June and July 2025 together; covering other months too). No dated quantity for November 2025.")
+    march = told("calc:list:1", "sum", evidence=held({**kent, "month": "2025-03", "state": "accepted"}))
+    assert march == "The one natural gas document for “Kent”, March 2025, is not accepted in full."
     only = told("calc:list:1", "sum", evidence=held({"what": "documents", "fuel": "natural gas", "state": "accepted"}))
-    assert only.startswith("The natural gas documents that are accepted add up to ")
+    assert only.startswith("5 of the 7 natural gas documents that are accepted add up to 3,076.25 MMBtu accepted.")
+    assert "“waits.pdf” (5 MMBtu, March 2025; not accepted yet)" in only and "Added with no dates given: “loose.pdf”. Added with no facility known: “loose.pdf”." in only
     with pytest.raises(Unfit):
         told("calc:list:1", "sum", evidence=held({"what": "documents"}))
 
 
 def test_the_highest_and_the_lowest() -> None:
     evidence = held({"what": "documents", "facility": "Kent", "fuel": "natural gas"})
-    high = told("calc:list:1", "highest", evidence=evidence)
-    assert high.startswith("Of the 6 figures dated within one month, in the natural gas documents for Kent, the highest is 3,042.25 MMBtu of natural gas for Kent, January 2025, in one.pdf.")
-    assert "Not compared: two.pdf, aside.pdf and twin.pdf." in high
-    assert "the lowest is 1 MMBtu of natural gas for Kent, August 2025, in half.pdf." in told("calc:list:1", "lowest", evidence=evidence)
-    with pytest.raises(Unfit):
-        told("calc:list:1", "highest", evidence=held({"what": "documents", "fuel": "natural gas", "facility": "Kent", "month": "2025-01"}))
+    left = (" Not compared: “aside.pdf” (9 MMBtu, April 2025; set aside), “twin.pdf” (8 MMBtu, May 2025; flagged as a possible duplicate or overlap) and “two.pdf” "
+            "(20 MMBtu, June and July 2025 together; of more than one month). No dated quantity for February, November or December 2025.")
+    which = "of the 6 figures dated within one month, in the natural gas documents for “Kent”, is"
+    assert told("calc:list:1", "highest", evidence=evidence) == (
+        f"The highest {which} 3,042.25 MMBtu of natural gas for “Kent”, January 2025, in “one.pdf”.{left}")
+    assert told("calc:list:1", "lowest", evidence=evidence) == f"The lowest {which} 1 MMBtu of natural gas for “Kent”, August 2025, in “half.pdf”.{left}"
+    assert told("calc:list:1", "highest", evidence=held({"what": "documents", "fuel": "natural gas", "facility": "Kent", "month": "2025-01"})) == (
+        "Only one figure of the natural gas documents for “Kent”, January 2025, can be compared: 3,042.25 MMBtu of natural gas for “Kent”, January 2025, in “one.pdf”.")
 
 
 def test_what_each_facility_uses() -> None:
     text = told("calc:list:1", "energy", evidence=held({"what": "facilities"}))
-    assert text == ("What the documents of each facility are of:\n\n- Kent: natural gas (8 documents)\n- Reno: no document with a quantity\n\n"
-                    "Not counted here: 1 document whose facility is not known.")
+    assert text == "What the documents of each facility are of:\n\n- “Kent”: natural gas (8 documents). Set aside: “aside.pdf”.\n- “Reno”: no documents"
+
+
+def test_a_document_that_may_belong_is_handed_over_with_the_reason() -> None:
+    """The answer names it once at its end, and the second reading gets it."""
+
+    [said] = ask_sentences.write("count", ["calc:list:1"], "", held({"what": "documents", "facility": "Kent", "fuel": "natural gas", "month": "2025-04"}), RECORDS)
+    assert dict(said.apart) == {"loose.pdf": "facility and month not known", "bad.pdf": "can't be read", "new.pdf": "not read yet"}
+    assert said.covers[0]["facility"] == "Kent" and said.covers[0]["fuel"] == "natural gas" and said.covers[0]["months"]
+    assert ask_sentences.not_counted(said.apart[:1]) == "Not counted here, though it may belong there: “loose.pdf” (facility and month not known)."
+    assert ask_sentences.not_counted([(f"{n}.pdf", "not read yet") for n in range(7)], "above") == (
+        "Not counted above: 7 documents that may belong there (7 not read yet).")
 
 
 # --- requests, exclusions, suggestions, setup ---------------------------------------------------------------------
@@ -240,7 +271,7 @@ def test_what_each_facility_uses() -> None:
     ("req:b", "Request 2, “Gas bill”: Sent, waiting on the client. There is no reply from the client. It asks: “Please send the bill.”"),
     ("req:c", "Request 3, “Meter”: Response received. The client has replied 2 times, with 1 file. It asks: “Please explain.”"),
     ("req:d", "Request 4, “Log”: Closed. The client has replied once, without a file."),
-    ("req:e", "Request, “Old”: Withdrawn. There is no reply from the client."),
+    ("req:e", "Request “Old”: Withdrawn. There is no reply from the client."),
     ("meth:exclusion:a", "Exclusion on Methodology review: “Forklifts are left out.” It is accepted."),
     ("meth:exclusion:b", "Exclusion on Methodology review: “Reno is left out.” It is waiting for Accept."),
 ])
@@ -254,7 +285,7 @@ def test_a_reply_is_never_said_to_hold_anything() -> None:
 
 
 def test_a_setting_and_a_suggestion() -> None:
-    assert told("eng:setup", field="client") == "Client: Northwind."
+    assert told("eng:setup", field="client") == "Client: “Northwind”."
     assert told("eng:setup", field="approach") == "Accepted consolidation approach: not set."
     with pytest.raises(Unfit, match="materiality"):
         told("eng:setup", field="mood")
@@ -280,13 +311,14 @@ def figures(reported: float | None = 110, recalculated: float | None = 100) -> E
 def test_a_data_point_with_both_sides_one_or_none() -> None:
     assert told("calc:scope1_total", evidence=figures()) == (
         "Total Scope 1, recalculated by Sustentra: 100 t CO2e. Total Scope 1, as stated by the company: 110 t CO2e. "
-        "The recalculated figure is lower, a difference of 9.1%. That exceeds the tolerance.")
+        "“statement.xlsx” states 1,200.5 t CO2e for Scope 1. The recalculated figure is lower, a difference of 9.1%. That exceeds the tolerance.")
     assert told("calc:scope1_total", evidence=figures(reported=None)) == (
-        "Total Scope 1, recalculated by Sustentra: 100 t CO2e. Reported by the company: not entered.")
+        "Total Scope 1, recalculated by Sustentra: 100 t CO2e. Reported by the company: not entered on Verification. “statement.xlsx” states 1,200.5 t CO2e for Scope 1.")
     nothing = figures(None, None)
     for status, text in (("not_in_scope", "Total Scope 1: not in scope for this engagement."),
-                         ("no_evidence", "Total Scope 1: no reviewed evidence, so there is no recalculated figure. Reported by the company: not entered."),
-                         ("blocked", "Total Scope 1: not recalculated yet. It waits on a factor. Reported by the company: not entered.")):
+                         ("no_evidence", "Total Scope 1: no reviewed evidence, so there is no recalculated figure. Reported by the company: not entered on Verification. “statement.xlsx” states 1,200.5 t CO2e for Scope 1."),
+                         ("blocked", "Total Scope 1: not recalculated yet. Verification says: “It waits on a factor.” Reported by the company: not entered on Verification. "
+                          "“statement.xlsx” states 1,200.5 t CO2e for Scope 1.")):
         nothing.rows["calc:scope1_total"] = [{"data_point": "Total Scope 1", "status": status, **({"message": "It waits on a factor."} if status == "blocked" else {})}]
         assert told("calc:scope1_total", evidence=nothing) == text
 
@@ -294,7 +326,7 @@ def test_a_data_point_with_both_sides_one_or_none() -> None:
 def test_two_figures_against_each_other() -> None:
     assert told("calc:scope1_total", "compare", "reason", figures()) == (
         "Total Scope 1, as stated by the company: 110 t CO2e. Total Scope 1, recalculated by Sustentra: 100 t CO2e. "
-        "The first is higher by 10 t CO2e. The records give no reason for the difference.")
+        "The reported figure is higher by 10 t CO2e. The records give no reason for the difference.")
     for refs in (["doc:one", "calc:scope1_total"], ["doc:one", "doc:two", "doc:old"], ["req:a", "req:b"]):
         with pytest.raises(Unfit):
             told(refs, "compare", evidence=figures())
@@ -319,13 +351,20 @@ def test_open_items_the_tolerance_and_what_needs_attention() -> None:
                       "calc:excluded:1": [{"file_name": "aside.pdf", "reason": "Set aside by a reviewer."}], "calc:review:1": [{"record": "waits.pdf"}],
                       "line:attention:review": [{"order": 1, "what": "values waiting for review", "count": 4}],
                       "req:attention:draft": [{"order": 2, "what": "request not sent yet"}]}
-    assert told("calc:summary", "tolerance", evidence=evidence) == "The tolerance is ±5%."
+    assert told("calc:summary", "tolerance", evidence=evidence) == (
+        "Verification compares reported and recalculated totals with a tolerance of ±5%. This is not the materiality threshold, which is “5% of total” in Engagement setup.")
+    evidence.rows["calc:summary"][0]["needs_input"] = [{"kind": "grid_region", "count": 2}, {"kind": "quantity", "count": 1}]
     assert told("calc:summary", "open", evidence=evidence) == (
-        "Still open:\n\n- 2 of the 13 documents have values that are not accepted yet: waits.pdf and half.pdf\n- Enter the factor. [calc:input:1]\n"
-        "- 2 more open items on Verification\n" + "\n".join(f"- {told(g.ref)} [{g.ref}]" for g in RECORDS.gaps))
-    assert told("calc:input:1", evidence=evidence) == "Needs input: Enter the factor."
-    assert told("calc:excluded:1", evidence=evidence) == "Left out of the totals: aside.pdf. Set aside by a reviewer."
-    assert told("calc:review:1", evidence=evidence) == "Waiting for review: waits.pdf."
+        "Still open:\n\n- 2 of the 13 documents have values still to be accepted: “waits.pdf” and “half.pdf”.\n"
+        "- 3 of the 13 documents are not read in full: “bad.pdf”, “part.pdf” and “new.pdf”.\n"
+        "- 1 of the 13 documents is flagged as a possible duplicate or overlap: “twin.pdf”.\n"
+        "- Verification needs input on 3 items: 2 about a grid region, 1 about a quantity.\n"
+        "- 3 quality checks name months without a bill: natural gas at “Kent” (4 months), natural gas at “Reno” (12 months), 1 more.\n"
+        "- 1 request is waiting on the client: Request 2, “Gas bill”.\n- 1 request has a response to review: Request 3, “Meter”.\n"
+        "- 1 request is a draft, not sent yet: Request 1, “Fleet list”.\n- 1 exclusion on Methodology review is waiting for Accept.")
+    assert told("calc:input:1", evidence=evidence) == "Verification needs input: “Enter the factor.”"
+    assert told("calc:excluded:1", evidence=evidence) == "Left out of the totals: “aside.pdf”. Reason: “Set aside by a reviewer.”"
+    assert told("calc:review:1", evidence=evidence) == "Waiting for review: “waits.pdf”."
     assert told("req:attention:draft", evidence=evidence) == (
         "What needs attention, in order:\n\n- 4 values waiting for review [line:attention:review]\n- request not sent yet [req:attention:draft]")
 
@@ -343,36 +382,60 @@ def test_a_records_own_words_cannot_pass_for_a_source_or_a_mark() -> None:
     evidence = held()
     evidence.add_ref(Ref("doc:x", "document", "x"))
     text = ask_sentences.write("record", ["doc:x"], "", evidence, records)[0].text
-    assert text == "a (doc:one) - b.pdf shows 1 MMBtu of natural gas for Kent (x), January 2025. It is accepted, and it counts toward the totals."
+    assert text == "“a (doc:one) - b.pdf” shows 1 MMBtu of natural gas for “Kent (x)”, January 2025. It is accepted, and it counts toward the totals."
 
 
 # --- drafts ---------------------------------------------------------------------------------------------------------
 
-def drafted(ask: str, ref: str = "", facility: str = "", fuel: str = "", start: str = "", field: str = "") -> tuple[str, str]:
-    made = ask_sentences.draft(ask, ref, facility, fuel, start, field, RECORDS)
+def drafted(ask: str, ref: str = "", facility: str = "", fuel: str = "", start: str = "", field: str = "", records: Records | None = None) -> tuple[str, str]:
+    made = ask_sentences.draft(ask, ref, facility, fuel, start, field, records or RECORDS)
     return made.title, made.body
 
 
+READ = replace(RECORDS, documents={k: v for k, v in RECORDS.documents.items() if k not in ("doc:bad", "doc:new", "doc:loose")})
+
+
 def test_the_words_of_each_draft() -> None:
-    assert drafted("missing_bill", facility="Reno", fuel="diesel", start="2025-03..2025-04") == (
-        "Diesel bills for Reno, March and April 2025", "Please send the diesel bills for Reno for March and April 2025.")
-    assert drafted("better_copy", "doc:bad") == ("A readable copy of bad.pdf", "We could not read bad.pdf. Please send a readable copy.")
-    assert drafted("better_copy", "doc:part")[1] == "We could not read all of part.pdf. Please send a readable copy."
+    assert drafted("missing_bill", facility="Kent", fuel="natural gas", start="2025-11..2025-12", records=READ) == (
+        "Natural gas bills for “Kent”, November and December 2025", "Please send the natural gas bills for “Kent” for November and December 2025.")
+    assert drafted("better_copy", "doc:bad") == ("A readable copy of “bad.pdf”", "We could not read “bad.pdf”. Please send a readable copy.")
+    assert drafted("better_copy", "doc:part")[1] == "We could not read all of “part.pdf”. Please send a readable copy."
     assert drafted("confirm_figure", "doc:one") == (
-        "Figure in one.pdf", "Please confirm what one.pdf gives: 3,042.25 MMBtu of natural gas for Kent, January 2025.")
+        "Figure in “one.pdf”", "Please confirm what “one.pdf” gives: 3,042.25 MMBtu of natural gas for “Kent”, January 2025.")
     assert drafted("confirm_figure", "doc:statement") == (
-        "Figures in statement.xlsx", "Please confirm what statement.xlsx gives: 1,200.5 t CO2e for Scope 1 and 300 t CO2e for Scope 2 (basis not stated).")
-    assert drafted("missing_document", facility="Reno", field="refrigerant service log") == (
-        "Refrigerant service log", "Please send the refrigerant service log for Reno.")
+        "Figures in “statement.xlsx”", "Please confirm what “statement.xlsx” gives: 1,200.5 t CO2e for Scope 1 and 300 t CO2e for Scope 2 (basis not stated).")
+    assert drafted("missing_document", facility="Reno", field="refrigerant service log", records=READ) == (
+        "Refrigerant service log", "Please send the refrigerant service log for “Reno”.")
+
+
+@pytest.mark.parametrize(("wrong", "why"), [
+    ({"ask": "missing_bill", "facility": "Kent", "fuel": "natural gas", "start": "2025-01"}, "Already here: “one.pdf”."),
+    ({"ask": "missing_bill", "facility": "Kent", "fuel": "natural gas", "start": "2025-04"}, "Already here: “aside.pdf” (set aside)."),
+    ({"ask": "missing_bill", "facility": "Kent", "fuel": "natural gas", "start": "2025-11"},
+     "This may already be here: “loose.pdf” (facility and month not known), “bad.pdf” (can't be read) and “new.pdf” (not read yet)."),
+    ({"ask": "missing_bill", "facility": "Reno", "fuel": "diesel", "start": "2025-03"}, "No record shows diesel at “Reno”."),
+    ({"ask": "missing_document", "field": "Inventory workbook"}, "This may already be here: “bad.pdf” (can't be read) and “new.pdf” (not read yet)."),
+    ({"ask": "better_copy", "ref": "doc:one"}, "“one.pdf” was read."), ({"ask": "better_copy", "ref": "doc:new"}, "“new.pdf” has not been read yet."),
+    ({"ask": "confirm_figure", "ref": "doc:aside"}, "“aside.pdf” is set aside.")])
+def test_why_no_request_is_drafted_is_said(wrong: dict[str, str], why: str) -> None:
+    with pytest.raises(NoDraft) as raised:
+        drafted(**wrong)
+    assert str(raised.value) == why
+
+
+def test_a_rejected_bill_is_already_here_and_an_archived_engagement_gets_no_draft() -> None:
+    gone = replace(gas(5, 11, accepted=False), rejected=True)
+    here = {"doc:gone": DocState("gone.pdf", rejected=1, dropped=(gone,), tags=GAS, sites=frozenset({"Kent"}))}
+    with pytest.raises(NoDraft, match="Already here: “gone.pdf” .rejected"):
+        drafted("missing_bill", facility="Kent", fuel="natural gas", start="2025-11", records=replace(READ, documents={**READ.documents, **here}))
+    with pytest.raises(NoDraft, match="This engagement is archived."):
+        drafted("better_copy", "doc:bad", records=replace(RECORDS, archived=True))
 
 
 @pytest.mark.parametrize("wrong", [
-    {"ask": "missing_bill", "facility": "Kent", "fuel": "natural gas", "start": "2025-01"},  # it is here
-    {"ask": "missing_bill", "facility": "Kent", "fuel": "natural gas", "start": "2025-11"},  # a bill of no known facility and month may be it
-    {"ask": "missing_bill", "facility": "Nowhere", "fuel": "diesel", "start": "2025-01"}, {"ask": "missing_bill", "facility": "Reno", "fuel": "diesel", "start": "2026-01"},
-    {"ask": "missing_bill", "facility": "Reno", "fuel": "diesel"}, {"ask": "better_copy", "ref": "doc:one"}, {"ask": "better_copy", "ref": "doc:none"},
-    {"ask": "confirm_figure", "ref": "doc:half"}, {"ask": "confirm_figure", "ref": "doc:bad"}, {"ask": "missing_document", "field": "Your password"},
-    {"ask": "missing_document", "field": "Facility list", "facility": "Nowhere"}, {"ask": "threaten"}])
+    {"ask": "missing_bill", "facility": "Nowhere", "fuel": "diesel", "start": "2025-01"}, {"ask": "missing_bill", "facility": "Kent", "fuel": "natural gas", "start": "2026-01"},
+    {"ask": "better_copy", "ref": "doc:none"}, {"ask": "confirm_figure", "ref": "doc:half"}, {"ask": "confirm_figure", "ref": "doc:bad"},
+    {"ask": "missing_document", "field": "Your password"}, {"ask": "missing_document", "field": "Facility list", "facility": "Nowhere"}, {"ask": "threaten"}])
 def test_what_no_draft_asks_for(wrong: dict[str, str]) -> None:
     with pytest.raises(Unfit):
         drafted(**wrong)
