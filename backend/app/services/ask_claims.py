@@ -67,6 +67,7 @@ _UNITS: tuple[tuple[str, str], ...] = (
     ("km", r"(?:km|kilomet(?:re|er)s?)(?![A-Za-z])"),
 )
 _UNIT = "|".join(f"(?P<u{i}>{pattern})" for i, (_, pattern) in enumerate(_UNITS))
+A_UNIT = r"[\s-]{0,2}(?:" + "|".join(pattern for _, pattern in _UNITS) + ")"
 _UNIT_AFTER = re.compile(r"[\s-]{0,2}(?:" + _UNIT + ")", re.IGNORECASE)
 
 
@@ -298,7 +299,8 @@ def facts_of(result: Any, rounded: Iterable[tuple[Any, Any]] = ()) -> list[Fact]
                         if k == "co2e_t_by_gas" and gas:
                             about = about | {("gas", gas.lower())}
                         add(number, unit="t", ref=ref, tags=about)
-                elif k not in ("result", "ref", "file_name"):  # a worked result is held by evidence.figures, with its identity
+                # a worked result is held by evidence.figures, with its identity; an item's place in a list is no figure
+                elif k not in ("result", "ref", "file_name", "order"):
                     walk(v, ref, unit, tags, str(k))
             return
         if isinstance(node, list):
@@ -361,6 +363,8 @@ def facts_of_figures(figures: Mapping[str, Any]) -> list[Fact]:
                 tags = {t for t in tags if t[0] != kind} | {(kind, held)}
         if figure.pending:
             tags.add(("pending", "yes"))
+        if figure.missing:
+            tags.add(("inputs open", "yes"))
         out.append(Fact(figure.value, unit_name(figure.unit), ref, frozenset(tags)))
     return out
 
@@ -370,8 +374,10 @@ def combined(figures: Collection[Any], operation: str) -> Tags:
     difference is about neither."""
 
     if operation == "difference":  # about either of its two figures, and only ever stated as a difference
+        apart = {(f"{which}:{k}", v) for which, f in zip(("first", "second"), figures, strict=True)  # each side as it is
+                 for k, v in (*f.about, ("value", str(f.value)), ("side", f.side), ("basis", f.basis)) if v}
         return frozenset({("difference", "yes")} | {t for f in figures for t in f.about if t[0] != "side"}
-                         | {("basis", f.basis) for f in figures if f.basis})
+                         | {("basis", f.basis) for f in figures if f.basis} | apart)
     if operation == "share":  # the part's figure, in the whole: the words after "of" name the whole
         part, whole = list(figures)
         kept = {(k, v) for k, v in part.about if k != "side"} | {("basis", f.basis) for f in (part, whole) if f.basis}
@@ -393,7 +399,7 @@ LABELS: dict[str, tuple[tuple[str, re.Pattern[str]], ...]] = {
     kind: tuple((value, re.compile(pattern, re.IGNORECASE)) for value, pattern in found)
     for kind, found in {
         "basis": (("location", r"\blocation(?:[\s-]+based|\s+basis)\b"), ("market", r"\bmarket(?:[\s-]+based|\s+basis)\b")),
-        "side": (("workbook", r"\bworkbook\b"), ("reported", r"(?<![\w-])reported\b|\bcompany(?:'s)?\s+(?:own\s+)?(?:figure|total|number)\b|"
+        "side": (("workbook", r"\bworkbook\b"), ("reported", r"(?<![\w-])reported\b|\btheirs\b|\bcompany(?:'s)?\s+(?:own\s+)?(?:figure|total|number)\b|"
                               r"\bcompany(?:'s)?\s+(?=\d)|\b(?:statement|assertion)\b|"
                               r"\bcompany\s+(?:put|puts|states?|stated|says?|said|gives?|gave|shows?|showed|lists?|listed|has|had)\b"),
                  ("reported", _OWNED),
