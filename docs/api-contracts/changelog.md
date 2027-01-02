@@ -2,7 +2,7 @@
 
 ## The facility list's Accept says who by name (PRO-172, 30 Dec 2026)
 
-No migration, no new route. **No number changes.** `facility_shares` of an accepted list also has `accepted_by_name` and `accepted_by_login`, kept in `settings.facilityShares` by the Accept from now on. An older Accept has neither key. An accepted Methodology decision also has `accepted: {by, at}`, which a Revert restores; `by` and `at` are unchanged. For an older decision the read fills it from the history where that is certain. See [methodology-review.md](methodology-review.md).
+No migration, no new route. **No number changes.** `facility_shares` of an accepted list also has `accepted_by_name` and `accepted_by_login`, kept in `settings.facilityShares` by the Accept from now on. An older Accept has neither key. An accepted Methodology decision also has `accepted: {by, at}`, which a Revert restores; `by` and `at` are unchanged. For an older decision the read fills it from the history where that is certain. The export's Method sheet ("Decided by", "Decided at") gives an accepted answer its accepter, as the page does, and leaves both empty where none was kept and a Revert came last. See [methodology-review.md](methodology-review.md).
 
 ## 2027-01-01: Older accepts, late fuels and signed figures
 

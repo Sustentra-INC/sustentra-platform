@@ -1301,6 +1301,24 @@ def _with_accepted(record: Mapping[str, Any]) -> Any:
     return {**decision, "accepted": {"by": dict(by), "at": at}}
 
 
+def decided_on(record: Mapping[str, Any]) -> tuple[Any, Any]:
+    """Who made the standing decision, and when, as the page says it (PRO-172). An accepted one says its Accept; where
+    none was kept and a Revert came last, ``by`` and ``at`` are the reverter's, so neither is given."""
+
+    decision = _with_accepted(record)
+    if not isinstance(decision, Mapping):
+        return None, None
+    if decision.get("status") == review_field.ACCEPTED:
+        kept = decision.get("accepted")
+        if isinstance(kept, Mapping):
+            return kept.get("by"), kept.get("at")
+        moves = [e for e in record.get("history") or [] if isinstance(e, Mapping)
+                 and e.get("action") in ("accept", "edit", "reject", "revert")]
+        if moves and moves[-1]["action"] == "revert":
+            return None, None
+    return decision.get("by"), decision.get("at")
+
+
 def public(record: Mapping[str, Any]) -> dict[str, Any]:
     """A stored record as the API returns it."""
 
