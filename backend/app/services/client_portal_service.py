@@ -411,10 +411,11 @@ def _category_of(ask: Mapping[str, Any], labels: Mapping[str, str]) -> tuple[str
     back to its id, made readable."""
 
     key = rts.key_of(ask)
+    key = rts.ALIASES.get(key, key) if key else None  # a key of an older layout is the node it became
     if key and key in labels:
         return key, labels[key]
-    if key and rts.looks_like_fuel_key(key):
-        return key, key.split(":", 1)[1].replace("-", " ").replace("_", " ").capitalize()
+    if key and (rts.looks_like_fuel_key(key) or rts.looks_like_verification_fuel_key(key)):
+        return key, key.rsplit(":", 1)[1].replace("-", " ").replace("_", " ").capitalize()
     return "other", "Other requests"
 
 
@@ -441,8 +442,8 @@ def _request_view(ask: Mapping[str, Any], activity: rs.Activity | None) -> dict[
         "createdAt": ask.get("raisedAt"),
         "sentAt": _sent_at(ask),
         "lastActivityAt": rs.last_activity_at(ask, act),
-        "replyCount": act.reply_count - act.recorded_count,  # only what the client can see in the thread
-        "fileCount": act.file_count - act.recorded_file_count,
+        "replyCount": act.reply_count,
+        "fileCount": act.file_count,
     }
 
 
@@ -454,7 +455,8 @@ async def requests_of(db: AsyncSession, engagement: Mapping[str, Any]) -> list[d
     items = await workpaper_item_service.list_items(db, engagement["id"], replies.KIND)
     sent = [i["payload"] for i in items if isinstance(i["payload"], dict) and client_visible(i["payload"])
             and isinstance(i["payload"].get("id"), str)]
-    activity = await replies.activity(db, engagement["id"], [str(a["id"]) for a in sent])
+    # A client response the team added is hidden from the client, so it moves nothing they see.
+    activity = await replies.activity(db, engagement["id"], [str(a["id"]) for a in sent], include_recorded=False)
     labels = _category_labels(engagement.get("settings"))
     groups: dict[str, dict[str, Any]] = {}
     for ask in sent:
@@ -492,7 +494,7 @@ async def thread_of(db: AsyncSession, engagement: Mapping[str, Any], ask_id: str
         raise PortalError(exc.status, exc.code) from exc
     if not client_visible(ask):
         raise PortalError(404, "request_not_found")
-    activity = (await replies.activity(db, engagement["id"], [ask_id])).get(ask_id)
+    activity = (await replies.activity(db, engagement["id"], [ask_id], include_recorded=False)).get(ask_id)
     view = _request_view(ask, activity)
     visible = [r for r in (portal_reply(x, user.id) for x in found) if r is not None]
     return {"request": view, "replies": visible}

@@ -84,6 +84,8 @@ export interface SendMessage {
 export interface SendOptions {
   sentTo?: string[];
   again?: boolean;
+  /** With `again`: the request's latest activity as the page shows it. The server refuses (409) if the client replied after it. */
+  seenActivityAt?: string;
 }
 
 // The server's limits (api/requests.py). It forbids extra fields and refuses longer text.
@@ -199,6 +201,7 @@ export function sendRequests(
   const body: { askIds: string[]; lineNumbers?: Record<string, number> } & Partial<SendMessage> & SendOptions = { askIds };
   if (options?.sentTo?.length) body.sentTo = options.sentTo;
   if (options?.again) body.again = true;
+  if (options?.seenActivityAt) body.seenActivityAt = options.seenActivityAt;
   if (lineNumbers && Object.keys(lineNumbers).length > 0) body.lineNumbers = lineNumbers;
   if (message) {
     body.subject = message.subject;

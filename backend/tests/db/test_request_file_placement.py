@@ -29,6 +29,7 @@ from backend.tests.db.test_evidence_actions import (  # noqa: F401 - `seeded` is
     seeded,
 )
 from backend.tests.db.test_request_replies import (  # noqa: F401 - `uploads` is an autouse fixture
+    _multipart,
     PDF,
     add_member,
     pdf_file,
@@ -762,3 +763,16 @@ def test_a_member_who_is_not_on_the_engagement_gets_404_everywhere_until_added(w
         assert call(method, path, "a_member_2", body).status_code == 200, path
     assert call("POST", f"{BASE}/{engagement}/evidence/arrivals/dismiss", "a_member_2").status_code == 200
     assert call("POST", url(engagement, reply, file_id, "save"), "a_member_2", {"folder_key": GAS_KENT}).status_code == 201
+
+
+def test_the_line_about_saving_a_client_responses_file_is_not_for_the_client(world: FakeStore) -> None:
+    engagement = engagement_with_gas(world)
+    raise_request(engagement)
+    added = asyncio.run(_multipart("POST", f"{BASE}/{engagement}/requests/ASK-1/replies", "a_member",
+                                   {"body": "Sent by post.", "clientResponse": "true"}, [pdf_file("post.pdf")], None))
+    assert added.status_code == 201, added.text
+    reply = added.json()
+    saved = save(engagement, reply, reply["files"][0]["id"], {"folder_key": "supporting:unassigned"})
+    assert saved.status_code == 200, saved.text
+    lines = asyncio.run(_admin("SELECT client_response FROM request_replies WHERE author_kind = 'system'"))
+    assert [line["client_response"] for line in lines] == [True]

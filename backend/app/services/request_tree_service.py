@@ -261,8 +261,7 @@ def documents_nodes(lines: Iterable[cl.CalculationLine] | None) -> list[dict[str
     General, last. ``lines``: the engagement's lines (``Loaded.lines``); None: no fuels (a tree of the fixed nodes only)."""
 
     fuels = _fuels(lines)
-    nodes = [_node(BLOCK_KEY, BLOCK_LABEL),
-             _node(cl.BLOCK_UNASSIGNED, UNASSIGNED_NODES[cl.BLOCK_UNASSIGNED])]
+    nodes = [_node(BLOCK_KEY, BLOCK_LABEL)]
     for scope, scope_label in cl.SCOPES:
         scope_node = _node(scope_key(scope), scope_label)
         for category, label, owner in cl.CATEGORIES:
@@ -274,7 +273,8 @@ def documents_nodes(lines: Iterable[cl.CalculationLine] | None) -> list[dict[str
                 _node(cl.general_target(category), cl.GENERAL_LABEL, "general")]
             scope_node["children"].append(category_node)
         nodes.append(scope_node)
-    nodes.append(_node(cl.SUPPORTING_UNASSIGNED, UNASSIGNED_NODES[cl.SUPPORTING_UNASSIGNED]))
+    # As on the Supporting documents tab: the supporting folder closes the evidence, the unidentified documents follow.
+    nodes += [_node(key, UNASSIGNED_NODES[key]) for key in (cl.SUPPORTING_UNASSIGNED, cl.BLOCK_UNASSIGNED)]
     return nodes
 
 

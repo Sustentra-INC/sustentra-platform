@@ -82,6 +82,10 @@ async def set_people(
         updated["assignees"] = assignees
     if contacts is not None:
         updated["client_contacts"] = contacts
+        last = notifications.email_contacts_of(ask)
+        if last is not None:  # a contact taken off the request gets no more emails about it
+            removed = set(notifications.contacts_of(ask)) - set(contacts)
+            updated["emailContacts"] = [c for c in last if c not in removed]
     if updated == ask:  # nothing changed: nothing recorded, nobody told
         return ask
     if workpaper_item_service.payload_size(updated) > workpaper_item_service.MAX_PAYLOAD_BYTES:
@@ -126,7 +130,9 @@ async def follow_up(
     except (notifications.NotificationError, ReplyError) as exc:
         raise _fail(exc) from exc
     emails = await notifications.notify_team_reply(db, engagement, ask, user, kind=notifications.FOLLOW_UP)
-    notified = len(await notifications.client_users(db, engagement, notifications.contacts_of(ask)))
+    last = notifications.email_contacts_of(ask)
+    notified = len(await notifications.client_users(
+        db, engagement, notifications.contacts_of(ask) if last is None else last))
     await replies._audit(db, "request_follow_up", engagement, user, rr._meta(request), {
         "ask_id": ask_id, "reply_id": reply["id"], "notified": notified})
     notifications.schedule_emails(background, sessions, send_email, engagement["org_id"], emails)

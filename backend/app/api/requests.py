@@ -218,6 +218,9 @@ class RequestSend(_Body):
     sentTo: list[str] | None = Field(default=None, max_length=notifications.MAX_RECIPIENTS)
     # One request that is already with the client, sent once more. Asked for by name: a double-clicked send stays refused.
     again: bool = False
+    # Send again only: the latest activity the sender's page shows on the request (its ``lastActivityAt``). A client
+    # reply newer than this means the page is out of date, and nothing is sent.
+    seenActivityAt: Annotated[str, StringConstraints(max_length=40)] | None = None
 
     @field_validator("askIds")
     @classmethod
@@ -688,6 +691,10 @@ async def send_requests(
     kept_number = request_service.request_number(found[body.askIds[0]]) if body.again else None
     number = kept_number if kept_number is not None else await workpaper_item_service.next_request_number(
         db, engagement["id"])
+    if body.again and body.seenActivityAt is not None:  # the row is locked: no reply can arrive between here and the send
+        act = (await replies.activity(db, engagement["id"], body.askIds)).get(body.askIds[0])
+        if act and any(kind == request_service.CLIENT and at > body.seenActivityAt for at, kind in act.moves):
+            raise HTTPException(status_code=409, detail="Reload the page to see the current requests.")
     now = _now()
     with _rules():
         if body.again:
@@ -703,25 +710,40 @@ async def send_requests(
                 now,
             )
     reminder = request_list_service.reminder(body.reminderDays, request_service.actor_of(user), now)
-    sent = {ask_id: {**ask, "reminder": reminder} for ask_id, ask in sent.items()}
-    # R-5: every request keeps the message it was sent with, and the contacts written to are tagged on it (so they
-    # see it in the portal once they have access).
+    if not body.again or "reminderDays" in body.model_fields_set:  # sending again keeps the request's own setting
+        sent = {ask_id: {**ask, "reminder": reminder} for ask_id, ask in sent.items()}
+    # R-5: every request keeps the message it was first sent with, and the contacts written to are tagged on it (so they
+    # see it in the portal once they have access). Each later send is kept in ``sends``.
     kept = notifications.stored_message(body.subject, body.body, message_to)
-    if kept is not None or message_to:
-        for ask_id, ask in sent.items():
+    message = {**(kept or {}), "sentAt": request_service.stamp(now)}
+    for ask_id, ask in sent.items():
+        if body.again:
+            before = ask.get("sends") or [ask.get("sentMessage")
+                                          or {"sentAt": request_service.first_event(ask, "sent")}]
+            sent[ask_id] = ask = {**ask, "sends": [*before, message]}
+        if kept is not None or message_to:
             tagged = list(dict.fromkeys([*notifications.contacts_of(ask), *(r.contact_id for r in message_to)]))
-            sent[ask_id] = {**ask, "client_contacts": tagged, "sentMessage": {**(kept or {}), "sentAt": request_service.stamp(now)}}
+            sent[ask_id] = {**ask, "client_contacts": tagged,
+                            "sentMessage": (ask.get("sentMessage") if body.again else None) or message}
+    # Who gets the later emails: after a send again, or a "Record as sent" that names contacts, only those contacts.
+    named = [r.contact_id for r in sent_to]
+    if named and (body.again or not message_to):
+        sent = {ask_id: {**ask, "emailContacts": named} for ask_id, ask in sent.items()}
+    elif not body.again:
+        sent = {ask_id: {k: v for k, v in ask.items() if k != "emailContacts"} for ask_id, ask in sent.items()}
     if sent_to:
         kept_names = [{"contactId": r.contact_id, "name": r.name} for r in sent_to]
         sent = {ask_id: {**ask, "sentTo": kept_names} for ask_id, ask in sent.items()}
     elif not body.again:  # sent to nobody in particular: never show the people of an earlier, unsent state
         sent = {ask_id: {k: v for k, v in ask.items() if k != "sentTo"} for ask_id, ask in sent.items()}
     asks = [await _save(db, engagement, ask_id, ask, user) for ask_id, ask in sent.items()]
-    # BE-10: each tagged contact with portal access is told, one email however many requests.
-    notices = await notifications.notify_sent(db, engagement, asks)
+    # BE-10: each tagged contact with portal access is told, one email however many requests. Sending again tells only
+    # the contacts picked now; "Record as sent" (nobody to write to) emails nobody.
+    picked = [r.contact_id for r in message_to] if body.again and message_to else None
+    notices = await notifications.notify_sent(db, engagement, asks, only=picked, email=bool(message_to))
     messages, notices = notifications.message_emails(engagement, asks, message_to, body.subject, body.body, notices,
                                                          await notifications.org_name_of(db, engagement["org_id"]))
-    results = [await _email_outcome(db, engagement, ask, message_to) for ask in asks]
+    results = [await _email_outcome(db, engagement, ask, message_to, picked) for ask in asks]
     queued = len(messages) + len(notices)
     await _audit(db, request, user, engagement, "request_sent", {
         "request_number": number,
@@ -759,9 +781,10 @@ async def send_requests(
 
 
 async def _email_outcome(db: AsyncSession, engagement: dict[str, Any], ask: dict[str, Any],
-                         message_to: list[notifications.MessageRecipient]) -> EmailOutcome:
+                         message_to: list[notifications.MessageRecipient], picked: list[str] | None) -> EmailOutcome:
     """What was queued for this request: the sender's message to the recipients with an address, and the standard
-    notice to the tagged contacts with portal access that were not written to (a contact is never emailed twice)."""
+    notice to the tagged contacts with portal access that were not written to (a contact is never emailed twice).
+    ``picked``: the contacts of a send again, the only ones told. Nobody to write to: nothing is queued."""
 
     out = [EmailRecipientOut(contact_id=r.contact_id, name=r.name or None, kind="message",
                              status="queued" if r.email else "no_address", portal_access=r.portal_access)
@@ -769,7 +792,8 @@ async def _email_outcome(db: AsyncSession, engagement: dict[str, Any], ask: dict
     # a contact whose message could not go (no address) but who has portal access still got the standard notice
     written = {r.contact_id for r in message_to if r.email}
     names = notifications.contact_names(engagement)
-    for person in await notifications.client_users(db, engagement, notifications.contacts_of(ask)):
+    told = (notifications.contacts_of(ask) if picked is None else picked) if message_to else []
+    for person in await notifications.client_users(db, engagement, told):
         if person["contact_id"] not in written:
             out.append(EmailRecipientOut(contact_id=person["contact_id"], name=names.get(person["contact_id"]) or None,
                                          kind="notice", status="queued", portal_access=True))
@@ -777,7 +801,7 @@ async def _email_outcome(db: AsyncSession, engagement: dict[str, Any], ask: dict
     queued = any(r.status == "queued" for r in out)
     reason: Literal["no_recipients", "no_address", "no_portal_access"] | None = None
     if not queued:
-        reason = "no_address" if out else ("no_portal_access" if tagged else "no_recipients")
+        reason = "no_address" if out else ("no_portal_access" if tagged and message_to else "no_recipients")
     return EmailOutcome(ask_id=str(ask["id"]), queued=queued, reason=reason, recipients=out)
 
 
@@ -826,12 +850,9 @@ async def resolve_request(
 async def reopen_request(
     ask_id: str,
     request: Request,
-    background: BackgroundTasks,
     user: CurrentUser = Depends(s1_writer),
     engagement: dict[str, Any] = Depends(require_open_engagement),
     db: AsyncSession = Depends(get_db_session, scope="function"),
-    sessions: async_sessionmaker[AsyncSession] = Depends(get_sessionmaker_dependency),
-    send_email: TaskEmailSender = Depends(get_task_email_sender),
 ) -> dict[str, Any]:
     # Lock order is the same as "mark for follow-up": the row's lock first, then the request. A methodology request's
     # row is read unlocked here only to know which lock to take; the locked read below is the one that decides.
@@ -863,8 +884,8 @@ async def reopen_request(
         "ask_id": ask_id,
         "request_number": request_service.request_number(reopened),
     })
-    emails = await notifications.notify_reopened(db, engagement, saved, user)
-    notifications.schedule_emails(background, sessions, send_email, engagement["org_id"], emails)
+    # Notifications in the app only, from the menu and the thread alike: reopening never emails anyone.
+    await notifications.notify_reopened(db, engagement, saved, user)
     return saved
 
 

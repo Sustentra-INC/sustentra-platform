@@ -25,6 +25,8 @@ export function messageWords(ask: Ask): string {
   const text = ask.whatIsNeeded.trim();
   const { origin, itemLabel } = ask.source;
   if (LED.includes(origin)) return requestWords(text, [itemLabel, itemLabel.split(" · ").at(-1)]);
+  // Methodology review: what is before the colon is the box or row the question is about, and the client needs it.
+  if (origin === "methodology_row") return text;
   const at = text.indexOf(": ");
   return at >= 0 ? text.slice(at + 2).trim() : text;
 }

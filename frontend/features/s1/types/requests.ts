@@ -74,6 +74,8 @@ export interface Ask {
   category?: string | null;
   /** The client contacts it was last sent to. */
   sentTo?: { contactId: string; name: string }[];
+  /** Kept once it has been sent again: every send, oldest first, with the message written for it. */
+  sends?: { sentAt: string; subject?: string | null; body?: string | null }[];
   resolution?: {
     at: string;
     by: string;

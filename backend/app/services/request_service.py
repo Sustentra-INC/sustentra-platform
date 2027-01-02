@@ -360,8 +360,6 @@ class Activity:
     last_reply_at: str | None = None  # its time, in ``stamp`` format
     has_new_client_file: bool = False  # the latest client reply has a file and no team reply came after it
     moves: tuple[tuple[str, str], ...] = ()  # every reply as (stamp, kind), oldest first
-    recorded_count: int = 0  # of reply_count, the client responses the team added
-    recorded_file_count: int = 0  # their files
 
 
 NO_ACTIVITY = Activity()
@@ -375,7 +373,6 @@ def summarize_replies(replies: Iterable[Mapping[str, Any]]) -> Activity:
     if not ordered:
         return NO_ACTIVITY
     kinds = [CLIENT if r.get("client_response") else r["author_kind"] for r in ordered]
-    recorded = [r for r in ordered if r.get("client_response")]
     client = [r for r, kind in zip(ordered, kinds, strict=True) if kind == CLIENT]
     new_file = False
     if client:
@@ -390,8 +387,6 @@ def summarize_replies(replies: Iterable[Mapping[str, Any]]) -> Activity:
         last_reply_at=stamp(ordered[-1]["created_at"]),
         has_new_client_file=new_file,
         moves=tuple((stamp(r["created_at"]), kind) for r, kind in zip(ordered, kinds, strict=True)),
-        recorded_count=len(recorded),
-        recorded_file_count=sum(int(r["file_count"]) for r in recorded),
     )
 
 
@@ -411,8 +406,10 @@ def last_event(ask: Mapping[str, Any], kind: str) -> str | None:
 
 def _walk(ask: Mapping[str, Any], activity: Activity) -> tuple[str | None, str | None]:
     """Goes through the history and the replies in time order. Returns who moved the request last (``CLIENT`` or
-    ``TEAM``; what ``derive_status`` needs) and when it last became Sent (None when the record does not say). What was
-    written while a request was closed or withdrawn does not count, so a reopen gives back what it had before.
+    ``TEAM``; what ``derive_status`` needs) and when it last became Sent (None when the record does not say). What the
+    team wrote while a request was closed or withdrawn does not count, so a reopen gives back what it had before. What
+    the client wrote on a closed one does: it is an answer nobody has looked at, so the reopened request shows Response
+    received.
     (``stamp`` strings sort as times.)"""
 
     replies = activity.moves
@@ -423,21 +420,21 @@ def _walk(ask: Mapping[str, Any], activity: Activity) -> tuple[str | None, str |
                     *((str(e["at"]), 1, str(e.get("kind"))) for e in _events(ask))], key=lambda s: (s[0], s[1]))
     mover: str | None = None  # None: not sent, as far as the record shows
     since: str | None = None
-    closed = False
+    closed: str | None = None  # the step that ended it, while it is ended
     for at, is_step, kind in steps:
         if is_step:
             if kind in ("resolved", "withdrawn"):
-                closed = True
+                closed = kind
             elif kind == "reopened":
-                closed = False
+                closed = None
                 if mover == TEAM:
                     since = at
             elif kind == "sent":
-                closed = False
+                closed = None
                 if mover != TEAM:
                     since = at
                 mover = TEAM
-        elif not closed:
+        elif not closed or (closed == "resolved" and kind == CLIENT):
             if kind == TEAM and mover == CLIENT:
                 since = at
             mover = CLIENT if kind == CLIENT else TEAM

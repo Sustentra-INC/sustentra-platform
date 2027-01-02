@@ -291,7 +291,8 @@ async def _place(db: AsyncSession, request: Request, response: Response, engagem
         if old is not None and created_folder is None:
             path_labels = rfs.path_of(old.slots, folders, old_decision) or path_labels
         await replies.add_system_line(db, engagement, ask_id,
-                                      rfs.system_line(action, path_labels, by, replaced_name), by)
+                                      rfs.system_line(action, path_labels, by, replaced_name), by,
+                                      client_response=bool(file["client_response"]))
         await _audit(db, request, user, FILE_SAVED if action == ro.SAVED else FILE_REPLACED, engagement, {
             "ask_id": ask_id, "reply_id": reply_id, "file_id": str(file["id"]), "document_id": document_id,
             "folder_key": folder.key, **({"replaced_document_id": str(old.document_id)} if old is not None else {}),

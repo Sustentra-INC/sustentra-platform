@@ -285,7 +285,7 @@ export function BackendVerificationResults({
     onAddToRequest:
       onSaveAsk && canDecide
         ? (line: CalculationLine) =>
-            setAsking(lineTarget({ key: line.key, label: line.label, level2_label: line.level2, facility_id: line.facility_id }, reportingYear(engagement.reportingPeriod), engagement))
+            setAsking(lineTarget({ key: line.key, label: line.label, level2_label: line.level2, facility_id: line.facility_id }, reportingYear(engagement.reportingPeriod), engagement, line.level2_key === "general" ? `verification:${line.category}` : `verification:${line.category}:${line.level2_key}`))
         : undefined,
   };
 

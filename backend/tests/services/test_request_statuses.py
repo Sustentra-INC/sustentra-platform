@@ -1,10 +1,14 @@
 """PRO-196: the five statuses, reopen, the Dates column, Sent to, and no request ever vanishing."""
 
+import importlib.util
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 
+from backend.app.services import client_portal_service as portal
 from backend.app.services import request_service as rs
 from backend.app.services import request_tree_service as rts
 
@@ -55,7 +59,14 @@ def test_dates_follow_the_request_round_by_round() -> None:
 def test_a_client_response_the_team_added_counts_as_the_clients() -> None:
     activity = act(("team", 4, True))
     assert rs.status_of(sent(), activity) == "awaiting_review"
-    assert activity.recorded_count == 1
+
+
+def test_a_client_reply_while_closed_is_waiting_after_a_reopen_and_a_team_note_is_not() -> None:
+    closed = rs.resolve(sent(2), None, None, ACTOR, at(3))
+    for replies, status in (((("client", 4),), "awaiting_review"), ((("team", 4),), "awaiting_client")):
+        activity = act(*replies)
+        assert rs.status_of(closed, activity) == "closed"
+        assert rs.status_of(rs.reopen(closed, ACTOR, at(5)), activity) == status
 
 
 def test_sending_again_keeps_the_numbers_and_moves_it_back_to_sent() -> None:
@@ -78,8 +89,8 @@ def test_reopen_goes_back_to_the_status_before(step: str, replies: tuple[tuple[s
     assert dates["closedOn" if step == "resolve" else "withdrawnOn"] == rs.stamp(at(5))
     assert dates["sentOn"] == rs.stamp(at(2)) and dates["pendingSince"] is None
     again = rs.reopen(ended, ACTOR, at(9))
-    # a reply written while it was closed changes nothing about where it goes back to
-    status, dates = shown(again, act(*replies, ("client", 7)))
+    # a team note written while it was closed changes nothing about where it goes back to (a client's answer does)
+    status, dates = shown(again, act(*replies, ("team", 7)))
     assert status == before and dates["closedOn"] is None and dates["withdrawnOn"] is None
     assert dates["pendingSince"] == (rs.stamp(at(9)) if before == "awaiting_client" else None)
     assert again["history"][-1]["kind"] == "reopened" and again["history"][-1]["actorName"] == "Made Up Person"
@@ -144,3 +155,27 @@ def test_no_request_vanishes(odd: dict[str, Any]) -> None:
     assert len(found) == 1, found
     assert found[0][1] != "root:documents"
     assert sum(c["statusCounts"]["all"] for c in rts.tab_counts([ask], {}, {}).values()) == 1
+
+
+def test_the_documents_sub_tab_ends_with_the_unassigned_folders_in_the_supporting_tabs_order() -> None:
+    keys = [n["key"] for n in rts.documents_nodes([])]
+    assert keys[0] == "block:summary" and keys[-2:] == ["supporting:unassigned", "block:unassigned"]
+
+
+def test_the_portal_names_verification_fuels_and_older_keys() -> None:
+    labels = portal._category_labels({})
+    assert portal._category_of({"category": "verification:stationary:natural-gas"}, labels)[1] == "Natural gas"
+    for old in ("root:documents", "methodology:scope2", "methodology:factors"):
+        assert portal._category_of({"category": old}, labels)[1] != "Other requests", old
+
+
+def test_the_migration_gives_up_on_a_lock_instead_of_queueing(monkeypatch: pytest.MonkeyPatch) -> None:
+    path = Path(__file__).parents[2] / "migrations" / "versions" / "0066_request_client_response.py"
+    spec = importlib.util.spec_from_file_location("m0066", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    op = MagicMock()
+    monkeypatch.setattr(module, "op", op)
+    module.upgrade()
+    assert "SET LOCAL lock_timeout" in str(op.mock_calls[0])

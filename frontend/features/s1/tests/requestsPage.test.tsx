@@ -250,7 +250,7 @@ describe("Requests page", () => {
       expect(from("bill.pdf · 12 kWh · Plant · Jan 2025: please send: the March bill")).toBe("please send: the March bill");
       expect(from("Please send: the March bill")).toBe("Please send: the March bill");
       expect(from("Plant · Gas · FY 2025: the June bill", { origin: "calculation_line", itemLabel: "Plant · Gas" })).toBe("the June bill");
-      expect(from("Consolidation approach: please tell us what applies.", { origin: "methodology_row" })).toBe("please tell us what applies.");
+      expect(from("Organizational boundary: please confirm", { origin: "methodology_row" })).toBe("Organizational boundary: please confirm");
     });
 
     it("lists the subject without repeating a part", () => {

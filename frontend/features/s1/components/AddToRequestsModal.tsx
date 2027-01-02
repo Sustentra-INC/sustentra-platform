@@ -26,6 +26,8 @@ export interface AddToRequestsTarget {
   arrival?: string | null;
   sourcePage?: number | null;
   lineKey?: string | null;
+  /** The Requests-tree node to file it under; its default node when left out. */
+  category?: string;
   /** What the About box says; the item's own name when left out. */
   about?: string;
   /** The stamped header line under the title (differs per screen). */
@@ -93,6 +95,7 @@ export function AddToRequestsModal({
       arrival: target.arrival ?? null,
       sourcePage: target.sourcePage ?? null,
       lineKey: target.lineKey ?? null,
+      category: target.category ?? null,
       type: target.defaultType,
       whatIsNeeded: whatIsNeeded.trim(),
       raisedByName: chosen.name,

@@ -3,7 +3,8 @@
 ``request_replies.client_response``: a response the client gave outside the portal, added by the team.
 
 The row is still the team member's (``author_kind`` ``team``: who added it); the flag makes it count as the client's
-answer and keeps it from ever reading as a message the client wrote. Existing rows are ``false``, and code that does not
+answer and keeps it from ever reading as a message the client wrote. The system line about saving one of its files
+carries the flag too, so the portal can leave it out. Existing rows are ``false``, and code that does not
 know the column keeps working (it has a default).
 
 ``evidence_arrival_opens``: a user opened a document that came in from a request, so it leaves their banner and loses
@@ -37,10 +38,13 @@ OPENS = "evidence_arrival_opens"
 
 
 def upgrade() -> None:
+    # Adding the column and the check needs a brief exclusive lock on request_replies: give up rather than queue every
+    # reply behind a long transaction.
+    op.execute("SET LOCAL lock_timeout = '10s'")
     op.add_column("request_replies",
                   sa.Column("client_response", sa.Boolean(), nullable=False, server_default=sa.text("false")))
     op.create_check_constraint("ck_request_replies_client_response", "request_replies",
-                               "NOT client_response OR author_kind = 'team'")
+                               "NOT client_response OR author_kind IN ('team', 'system')")
     op.create_table(
         OPENS,
         sa.Column("org_id", postgresql.UUID(as_uuid=True),

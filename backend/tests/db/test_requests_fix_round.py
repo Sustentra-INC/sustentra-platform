@@ -1,0 +1,208 @@
+"""Requests (PRO-196): who is emailed, replies racing a send, and what the client portal shows."""
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from typing import Any
+
+import pytest
+
+from backend.app.api import request_replies as rr
+from backend.tests.db.test_client_portal import (  # noqa: F401 - the autouse fixtures
+    BASE,
+    DANA,
+    MAILS,
+    PORTAL,
+    SAM,
+    _app,
+    _send,
+    all_asks,
+    clear_mail,
+    engagement_with_contacts,
+    invited_client,
+    pdf_file,
+    portal_requests,
+    raise_and_send,
+    req,
+    rows,
+    seeded,
+    uploads,
+)
+
+MESSAGE = {"subject": "FIRST SUBJECT", "body": "FIRST TEXT"}
+
+
+def post(engagement: str, path: str, **body: Any) -> Any:
+    response = req("POST", f"{BASE}/{engagement}/requests{path}", "a_member", body=body)
+    assert response.status_code in (200, 201), response.text
+    return response.json()
+
+
+def send(engagement: str, **body: Any) -> Any:
+    return post(engagement, "/send", askIds=["ASK-1"], **body)
+
+
+def to(*ids: str) -> list[dict[str, str]]:
+    return [{"contactId": i} for i in ids]
+
+
+def mailed() -> list[str]:
+    """Who has been emailed since the last call."""
+
+    out = sorted(recipient for _, recipient, _ in MAILS)
+    MAILS.clear()
+    return out
+
+
+def team_reply(engagement: str, **data: str) -> Any:
+    response = req("POST", f"{BASE}/{engagement}/requests/ASK-1/replies", "a_member", data={"body": "Noted.", **data})
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def ask_of(engagement: str) -> dict[str, Any]:
+    (row,) = rows("SELECT payload::text AS p FROM workpaper_items WHERE engagement_id = $1::uuid AND item_key = 'ASK-1'",
+                  engagement)
+    return json.loads(row["p"])
+
+
+def status_of(engagement: str) -> str:
+    return req("GET", f"{BASE}/{engagement}/requests/ASK-1/thread", "a_member").json()["ask"]["status"]
+
+
+def two_clients() -> tuple[str, str, str, str, str]:
+    engagement, ids = engagement_with_contacts()
+    raise_and_send(engagement, "ASK-1", send=False)
+    dana, sam = ids[DANA["email"]], ids[SAM["email"]]
+    dana_token = invited_client(engagement, dana)
+    invited_client(engagement, sam, SAM["email"])
+    MAILS.clear()
+    return engagement, dana, sam, dana_token, SAM["email"]
+
+
+def test_after_a_send_again_only_the_last_recipients_are_emailed() -> None:
+    engagement, dana, sam, dana_token, _ = two_clients()
+    send(engagement, **MESSAGE, recipients=to(dana))
+    assert mailed() == [DANA["email"]]
+    send(engagement, subject="Second", body="Second text", recipients=to(sam), again=True)
+    assert mailed() == [SAM["email"]]
+    team_reply(engagement)
+    assert mailed() == [SAM["email"]]
+    post(engagement, "/ASK-1/follow-up")  # the reminder to the client
+    assert mailed() == [SAM["email"]]
+    # Dana keeps the request in the portal
+    assert [a["id"] for a in all_asks(portal_requests(engagement, dana_token))] == ["ASK-1"]
+
+    send(engagement, subject="Third", body="Both", recipients=to(dana, sam), again=True)
+    assert mailed() == [DANA["email"], SAM["email"]]
+    send(engagement, subject="Fourth", body="Dana only", recipients=to(dana), again=True)
+    assert mailed() == [DANA["email"]]
+    team_reply(engagement)
+    assert mailed() == [DANA["email"]]
+
+
+def test_record_as_sent_emails_nobody_and_the_contacts_it_names_are_the_last_recipients() -> None:
+    engagement, dana, sam, _, _ = two_clients()
+    assert req("PATCH", f"{BASE}/{engagement}/requests/ASK-1/people", "a_member",
+               body={"client_contacts": [dana]}).status_code == 200
+    first = send(engagement, sentTo=[dana])
+    assert mailed() == [] and first["emails_queued"] == 0 and first["email_results"][0]["queued"] is False
+    again = send(engagement, sentTo=[sam], again=True)
+    assert mailed() == [] and again["emails_queued"] == 0
+    send(engagement, again=True)  # recorded with nobody checked: the last recipients stay
+    assert mailed() == []
+    team_reply(engagement)
+    assert mailed() == [SAM["email"]]
+
+
+def test_a_request_with_no_recorded_recipients_emails_its_tagged_contacts_as_before() -> None:
+    engagement, dana, _, _, _ = two_clients()
+    assert req("PATCH", f"{BASE}/{engagement}/requests/ASK-1/people", "a_member",
+               body={"client_contacts": [dana]}).status_code == 200
+    send(engagement)
+    assert mailed() == []
+    team_reply(engagement)
+    assert mailed() == [DANA["email"]]
+
+
+@pytest.mark.parametrize("end", ["resolve", "withdraw"])
+def test_reopening_emails_nobody(end: str) -> None:
+    engagement, dana, _, _, _ = two_clients()
+    send(engagement, **MESSAGE, recipients=to(dana))
+    post(engagement, f"/ASK-1/{end}", **({"reason": "no longer needed"} if end == "withdraw" else {}))
+    MAILS.clear()
+    post(engagement, "/ASK-1/reopen")
+    assert mailed() == []
+    kinds = rows("SELECT email_status FROM notifications WHERE kind = 'request_reopened'")
+    assert kinds and {r["email_status"] for r in kinds} == {"not_sent"}  # the notice in the app stays
+
+
+def test_send_again_keeps_the_first_message_and_the_reminder() -> None:
+    engagement, dana, _, _, _ = two_clients()
+    send(engagement, **MESSAGE, recipients=to(dana), reminderDays=None)
+    send(engagement, subject="SECOND", body="SECOND TEXT", recipients=to(dana), again=True)
+    ask = ask_of(engagement)
+    assert ask["sentMessage"]["body"] == "FIRST TEXT" and ask["reminder"]["days"] is None
+    assert [s["body"] for s in ask["sends"]] == ["FIRST TEXT", "SECOND TEXT"]
+
+
+def test_a_send_again_from_an_out_of_date_page_is_refused() -> None:
+    engagement, dana, _, dana_token, _ = two_clients()
+    send(engagement, **MESSAGE, recipients=to(dana))
+    seen = ask_of(engagement)["history"][-1]["at"]
+    url = f"{PORTAL}/engagements/{engagement}/requests/ASK-1/replies"
+    assert req("POST", url, dana_token, data={"body": "Here it is."}).status_code == 201
+    stale = req("POST", f"{BASE}/{engagement}/requests/send", "a_member",
+                body={"askIds": ["ASK-1"], "again": True, "seenActivityAt": seen})
+    assert (stale.status_code, stale.json()["detail"]) == (409, "Reload the page to see the current requests.")
+    assert status_of(engagement) == "awaiting_review"
+    latest = req("GET", f"{BASE}/{engagement}/requests/ASK-1/thread", "a_member").json()["ask"]["lastActivityAt"]
+    send(engagement, again=True, seenActivityAt=latest)
+
+
+def test_a_reply_whose_upload_outlasts_a_send_again_is_still_the_latest_move(monkeypatch: pytest.MonkeyPatch) -> None:
+    engagement, dana, _, dana_token, _ = two_clients()
+    send(engagement, **MESSAGE, recipients=to(dana))
+    store = rr._store
+
+    def slow(*args: Any) -> Any:
+        time.sleep(2)
+        return store(*args)
+
+    monkeypatch.setattr(rr, "_store", slow)
+
+    async def both() -> tuple[Any, Any]:
+        reply = asyncio.create_task(_send("POST", f"{PORTAL}/engagements/{engagement}/requests/ASK-1/replies",
+                                          dana_token, data={"body": "here"}, files=[pdf_file()]))
+        await asyncio.sleep(0.8)  # the reply's transaction has begun
+        again = await _send("POST", f"{BASE}/{engagement}/requests/send", "a_member",
+                            body={"askIds": ["ASK-1"], "again": True})
+        return await reply, again
+
+    reply, again = asyncio.run(both())
+    assert (reply.status_code, again.status_code) == (201, 200), (reply.text, again.text)
+    assert status_of(engagement) == "awaiting_review"
+
+
+def test_a_client_reply_while_closed_shows_response_received_after_a_reopen() -> None:
+    engagement, dana, _, dana_token, _ = two_clients()
+    send(engagement, **MESSAGE, recipients=to(dana))
+    post(engagement, "/ASK-1/resolve")
+    url = f"{PORTAL}/engagements/{engagement}/requests/ASK-1/replies"
+    assert req("POST", url, dana_token, data={"body": "Late answer."}).status_code == 201
+    assert status_of(engagement) == "closed"
+    post(engagement, "/ASK-1/reopen")
+    assert status_of(engagement) == "awaiting_review"
+
+
+def test_a_hidden_client_response_moves_nothing_the_client_sees() -> None:
+    engagement, dana, _, dana_token, _ = two_clients()
+    send(engagement, **MESSAGE, recipients=to(dana))
+    (before,) = all_asks(portal_requests(engagement, dana_token))
+    team_reply(engagement, clientResponse="true")
+    assert status_of(engagement) == "awaiting_review"
+    (after,) = all_asks(portal_requests(engagement, dana_token))
+    assert (after["status"], after["lastActivityAt"]) == (before["status"], before["lastActivityAt"])
+    thread = req("GET", f"{PORTAL}/engagements/{engagement}/requests/ASK-1/thread", dana_token).json()
+    assert thread["request"]["lastActivityAt"] == before["lastActivityAt"]

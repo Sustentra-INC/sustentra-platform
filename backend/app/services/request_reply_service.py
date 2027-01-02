@@ -179,15 +179,17 @@ async def thread(db: AsyncSession, engagement: Mapping[str, Any], ask_id: str) -
     return ask, [_reply_shape(r, files[r["id"]]) for r in rows]
 
 
-async def activity(db: AsyncSession, engagement_id: Any, ask_ids: Sequence[str] | None = None) -> dict[str, Activity]:
-    """Each request's replies summarised (replies that are not deleted), for the list and the tree. One query."""
+async def activity(db: AsyncSession, engagement_id: Any, ask_ids: Sequence[str] | None = None, *,
+                   include_recorded: bool = True) -> dict[str, Activity]:
+    """Each request's replies summarised (replies that are not deleted), for the list and the tree. One query.
+    ``include_recorded`` False: without the client responses the team added (the client portal, which hides them)."""
 
     rows = await db.execute(
         text("SELECT r.ask_id, r.author_kind, r.client_response, r.created_at, "
              "(SELECT count(*) FROM request_reply_files f WHERE f.reply_id = r.id) AS file_count "
              "FROM request_replies r WHERE r.engagement_id = :eid AND r.deleted_at IS NULL AND r.author_kind <> :system "
-             "AND NOT r.opening"),  # DA-2: the opening files are not a reply
-        {"eid": engagement_id, "system": SYSTEM},
+             "AND NOT r.opening AND (:recorded OR NOT r.client_response)"),  # DA-2: the opening files are not a reply
+        {"eid": engagement_id, "system": SYSTEM, "recorded": include_recorded},
     )
     grouped: dict[str, list[dict[str, Any]]] = {}
     for row in rows.mappings():
@@ -289,10 +291,18 @@ async def add_reply(
     """A reply with its files. ``opening`` (DA-2) writes the request's opening message instead: the files a request was
     created with. It is not a reply: no ``request_reply_added`` event (the create's own audit event carries the count)."""
 
+    if not opening:
+        # The request's row lock: a reply and a send, close or withdraw of the same request take turns. The reply's time
+        # is read after the lock (clock_timestamp, not the transaction's start), so it sorts after whatever it waited for.
+        state = (await load_ask(db, engagement, ask_id, lock=True)).get("state")
+        if state == rs.NOT_YET_SENT:
+            raise ReplyError(409, "request_not_sent")
+        if client_response and state != rs.REQUESTED:
+            raise ReplyError(409, "request_not_open")
     reply = (await db.execute(
         text("INSERT INTO request_replies (org_id, engagement_id, ask_id, author_user_id, author_name, author_kind, "
-             "body, idempotency_key, opening, client_response) "
-             f"VALUES (:org, :eid, :ask, :uid, :name, :kind, :body, :key, :opening, :recorded) "
+             "body, idempotency_key, opening, client_response, created_at) "
+             "VALUES (:org, :eid, :ask, :uid, :name, :kind, :body, :key, :opening, :recorded, clock_timestamp()) "
              f"RETURNING {_REPLY_COLUMNS}"),
         {"org": engagement["org_id"], "eid": engagement["id"], "ask": ask_id, "uid": author.user_id,
          "name": author.name, "kind": author.kind, "body": body, "key": key, "opening": opening,
@@ -318,16 +328,18 @@ async def add_reply(
 
 
 async def add_system_line(db: AsyncSession, engagement: Mapping[str, Any], ask_id: str, text_: str,
-                          actor_name: str) -> dict[str, Any]:
+                          actor_name: str, *, client_response: bool = False) -> dict[str, Any]:
     """A line the app writes in the thread ("Saved to <path> by <name>"): ``author_kind`` system, no author user (nobody
     can delete it), ``author_name`` the person it is about. It is not a reply: it never changes the request's status or
-    its reply counts (``activity`` leaves it out)."""
+    its reply counts (``activity`` leaves it out). ``client_response``: it is about a file of a client response the team
+    added, so the client portal does not show it."""
 
     row = (await db.execute(
         text("INSERT INTO request_replies (org_id, engagement_id, ask_id, author_user_id, author_name, author_kind, "
-             f"body) VALUES (:org, :eid, :ask, NULL, :name, :kind, :body) RETURNING {_REPLY_COLUMNS}"),
+             "body, client_response, created_at) VALUES (:org, :eid, :ask, NULL, :name, :kind, :body, :recorded, "
+             f"clock_timestamp()) RETURNING {_REPLY_COLUMNS}"),
         {"org": engagement["org_id"], "eid": engagement["id"], "ask": ask_id, "name": actor_name[:200],
-         "kind": SYSTEM, "body": text_[:MAX_BODY]},
+         "kind": SYSTEM, "body": text_[:MAX_BODY], "recorded": client_response},
     )).mappings().one()
     return _reply_shape(dict(row), [])
 

@@ -530,7 +530,7 @@ function RequestsView({
   const [openOverride, setOpenOverride] = useState<Record<string, boolean>>({});
   const [expanded, setExpanded] = useState<string[]>([]);
   // The send window, as one opening of it: a new object each time it opens.
-  const [sendWindow, setSendWindow] = useState<{ ids: string[] } | null>(null);
+  const [sendWindow, setSendWindow] = useState<{ ids: string[]; seen?: string } | null>(null);
   // The server's warning about the last send (contacts it could not reach), shown as sent.
   const [sendWarning, setSendWarning] = useState<string | null>(null);
   const [withdrawFor, setWithdrawFor] = useState<string | null>(null);
@@ -627,6 +627,7 @@ function RequestsView({
         onOpenThread(ask.id);
       },
       (error) => {
+        setOpenThread(ask.id); // the reason shows under the request, also when Reopen was picked from its menu
         onOpenThread(ask.id);
         if ((error as { status?: unknown } | null)?.status === 409 && ALREADY_OPEN.test(problemText(error))) {
           settled();
@@ -738,7 +739,9 @@ function RequestsView({
   const openSend = (ids: string[]) => {
     setSendProblem(null);
     setSendWarning(null);
-    setSendWindow({ ids });
+    // What the page shows as the request's latest activity now: sending again is refused if the client has replied since.
+    const only = ids.length === 1 ? asks.find((a) => a.id === ids[0]) : undefined;
+    setSendWindow({ ids, seen: (only && serverRow(only)?.lastActivityAt) || undefined });
   };
 
   /* ------------------------------------------------------------------ rows */
@@ -1325,7 +1328,8 @@ function RequestsView({
           <p className="s1-modal__note">
             {(() => {
               const n = (deleteFor.openCount ?? 0) + (deleteFor.closedCount ?? 0);
-              const root = deleteFor.tab === "documents" ? "Unassigned supporting evidence" : "the sub-tab's top";
+              // The top of Methodology review and Verification has no group of its own: the sub-tab is named.
+              const root = deleteFor.tab === "documents" ? "Unassigned supporting evidence" : REQUEST_TABS.find((t) => t.tab === deleteFor.tab)!.label;
               return n
                 ? `${n === 1 ? "Its request moves" : `Its ${n} requests move`} to ${root}. Its sub-categories are deleted too.`
                 : "It has no requests. Its sub-categories are deleted too.";
@@ -1461,7 +1465,10 @@ function RequestsView({
             setSendProblem(null);
             setSending(true);
             const again = orderedIds.length === 1 && asks.find((a) => a.id === orderedIds[0])?.state === "requested";
-            const options: SendOptions = { ...(sentTo?.length ? { sentTo } : {}), ...(again ? { again } : {}) };
+            const options: SendOptions = {
+              ...(sentTo?.length ? { sentTo } : {}),
+              ...(again ? { again, ...(mine.seen ? { seenActivityAt: mine.seen } : {}) } : {}),
+            };
             settle(
               () =>
                 Object.keys(options).length
@@ -2125,7 +2132,12 @@ function SendPanel({
   );
   // Only a contact the server knows (it has an id) can be written to.
   const contacts = (engagement.clientContacts ?? []).filter((c) => c.id);
-  const [chosen, setChosen] = useState<string[]>(() => (contacts[0]?.id ? [contacts[0].id] : []));
+  // Sending one request again: who it last went to. Otherwise the first Setup contact.
+  const [chosen, setChosen] = useState<string[]>(() => {
+    const last = asks.length === 1 ? (asks[0].sentTo ?? []).map((r) => r.contactId) : [];
+    if (last.length) return contacts.flatMap((c) => (c.id && last.includes(c.id) ? [c.id] : []));
+    return contacts[0]?.id ? [contacts[0].id] : [];
+  });
   // Mailed by hand: recording that must not email the client a second time.
   const [mailed, setMailed] = useState(false);
   const recordOnly = contacts.length === 0 || chosen.length === 0 || mailed;
@@ -2352,6 +2364,17 @@ function without<T>(cur: Record<string, T>, id: string): Record<string, T> {
   return Object.fromEntries(Object.entries(cur).filter(([key]) => key !== id));
 }
 
+/** The messages of a request that was sent more than once, each as a message of whoever sent it. */
+function sendMessages(ask: Ask, raiser: ThreadAuthor): ThreadMessage[] {
+  return (ask.sends ?? []).flatMap((send, i) => {
+    const text = [send.subject, send.body].filter(Boolean).join("\n\n");
+    if (!text) return []; // recorded as sent: no message was written here
+    const name = ask.history.find((h) => h.kind === "sent" && h.at === send.sentAt)?.actorName;
+    const author = name && name !== raiser.name ? { name, initials: initials(name), role: raiser.role, title: "Verifier" } : raiser;
+    return [{ id: `${ask.id}-send-${i}`, author, at: send.sentAt, text, files: [] }];
+  });
+}
+
 /** The request's own entry, first in its thread. */
 const requestMessageId = (askId: string) => `${askId}-request`;
 const fileExt = (name: string) => {
@@ -2442,7 +2465,9 @@ function RequestThreadPanel({
             </span>
           ) : null}
         </Message>
-        {(thread?.messages ?? []).map((m) => (
+        {[...(thread?.messages ?? []), ...sendMessages(ask, original.author)]
+          .sort((a, b) => a.at.localeCompare(b.at))
+          .map((m) => (
           <Message key={m.id} message={m} renderFile={renderFile} onDelete={m.mine && !m.deleted && !m.system ? () => onDeleteReply(m.id) : undefined} />
         ))}
       </ol>
@@ -2457,7 +2482,7 @@ function RequestThreadPanel({
                 : "Closed"}
           </span>
           {ask.state === "resolved" ? (
-            <button className="s1-button" type="button" disabled={pending} title="Reopens the request and notifies the client." onClick={onReopen}>
+            <button className="s1-button" type="button" disabled={pending} title="Reopens the request." onClick={onReopen}>
               Reopen
             </button>
           ) : null}

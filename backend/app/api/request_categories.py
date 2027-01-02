@@ -235,8 +235,11 @@ async def delete_category(
         "key": key, "tab": entry["tab"], "label": entry["label"], "deleted_keys": removed,
         "moved_requests": moved, "moved_to": target})
     word = "request was" if moved == 1 else "requests were"
+    # The top of Methodology review and Verification has no group of its own: the sub-tab is named.
+    place = rts.UNASSIGNED_NODES.get(target) or {"methodology": "Methodology review",
+                                                 "verification": "Verification"}.get(entry["tab"], "")
     return {"deleted": removed, "movedRequests": moved, "movedTo": target,
-            "message": (f"{moved} {word} moved to {rts.UNASSIGNED_NODES.get(target, "the sub-tab's top")}."
+            "message": (f"{moved} {word} moved to {place}."
                         if moved else "No requests were in it.")}
 
 

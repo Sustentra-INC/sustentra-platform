@@ -93,7 +93,7 @@ interface Built {
 }
 
 function skeleton(tree: EvidenceTree): Built {
-  const documents: TreeNode[] = [node("block:summary", "Summary documents and workbook"), node(UNASSIGNED.block, "Unassigned documents")];
+  const documents: TreeNode[] = [node("block:summary", "Summary documents and workbook")];
   const verification: TreeNode[] = [];
   for (const scope of tree.blocks.supporting.scopes) {
     const s = node(`scope:${scope.scope}`, scope.label);
@@ -111,7 +111,7 @@ function skeleton(tree: EvidenceTree): Built {
     documents.push(s);
     verification.push(v);
   }
-  documents.push(node(UNASSIGNED.supporting, "Unassigned supporting evidence"));
+  documents.push(node(UNASSIGNED.supporting, "Unassigned supporting evidence"), node(UNASSIGNED.block, "Unassigned documents"));
   const methodology = [
     ...METHODOLOGY_SECTIONS.map((s) => node(s.key, s.label, "system", { children: s.boxes.map(([box, label]) => node(`methodology:${box}`, label)) })),
     node("methodology:base_year", "Base year and recalculation"),
@@ -424,7 +424,7 @@ export const requestTreeRoutes: DemoRoute[] = [
       const n = moved.length;
       return {
         deleted: [...gone], movedRequests: n, movedTo,
-        message: n ? `${n} ${n === 1 ? "request was" : "requests were"} moved to ${found!.tab === "documents" ? "Unassigned supporting evidence" : "the sub-tab's top"}.` : "No requests were moved.",
+        message: n ? `${n} ${n === 1 ? "request was" : "requests were"} moved to ${found!.tab === "documents" ? "Unassigned supporting evidence" : REQUEST_TABS.find((t) => t.tab === found!.tab)!.label}.` : "No requests were moved.",
       };
     },
   },

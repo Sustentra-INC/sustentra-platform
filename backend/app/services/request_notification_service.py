@@ -118,6 +118,14 @@ def contacts_of(ask: Mapping[str, Any]) -> list[str]:
     return _ids(ask.get("client_contacts"))
 
 
+def email_contacts_of(ask: Mapping[str, Any]) -> list[str] | None:
+    """The only contacts a request's later emails go to: those it was last sent to, kept once it has been sent again or
+    recorded as sent to named contacts. None where the request does not say: every tagged contact, as before."""
+
+    value = ask.get("emailContacts")
+    return _ids(value) if isinstance(value, list) else None
+
+
 def _uuid(value: Any) -> uuid.UUID | None:
     try:
         return value if isinstance(value, uuid.UUID) else uuid.UUID(str(value))
@@ -512,15 +520,17 @@ def _client_mail(engagement: Mapping[str, Any], ask: Mapping[str, Any] | None, h
                 link_path=client_link(engagement["id"], ask_id), footer=CLIENT_FOOTER, subject=headline)
 
 
-async def notify_sent(db: AsyncSession, engagement: Mapping[str, Any], asks: Sequence[Mapping[str, Any]]) -> list[PendingEmail]:
+async def notify_sent(db: AsyncSession, engagement: Mapping[str, Any], asks: Sequence[Mapping[str, Any]], *,
+                      only: Sequence[str] | None = None, email: bool = True) -> list[PendingEmail]:
     """Requests were just sent: each tagged contact with portal access gets one notification per request and ONE email
-    (the request's title when it is one request, the count when several)."""
+    (the request's title when it is one request, the count when several). ``only``: these contacts instead of the tagged
+    ones. ``email`` False: the notification in the portal and no email ("Record as sent")."""
 
     pending: list[PendingEmail] = []
     per_client: dict[Any, list[Mapping[str, Any]]] = {}
     people: dict[Any, dict[str, Any]] = {}
     for ask in asks:
-        for person in await client_users(db, engagement, contacts_of(ask)):
+        for person in await client_users(db, engagement, contacts_of(ask) if only is None else only):
             per_client.setdefault(person["id"], []).append(ask)
             people[person["id"]] = person
     for user_id, found in per_client.items():
@@ -531,7 +541,8 @@ async def notify_sent(db: AsyncSession, engagement: Mapping[str, Any], asks: Seq
             pending += await _notify(
                 db, engagement, [people[user_id]], kind=SENT, ask_id=ask_id, title=f"New request: {title_of(ask)}",
                 link=client_link(engagement["id"], ask_id),
-                mail=_client_mail(engagement, found[0] if len(found) == 1 else None, headline) if position == 0 else None)
+                mail=_client_mail(engagement, found[0] if len(found) == 1 else None, headline)
+                if email and position == 0 else None)
     return pending
 
 
@@ -551,7 +562,10 @@ async def notify_tagged(db: AsyncSession, engagement: Mapping[str, Any], ask: Ma
 
     if not was_open_to_clients(ask):
         return []
-    return await notify_sent(db, engagement, [{**ask, "client_contacts": list(contact_ids)}])
+    last = email_contacts_of(ask)
+    emailed = [c for c in contact_ids if last is None or c in last]
+    return [*await notify_sent(db, engagement, [ask], only=emailed),
+            *await notify_sent(db, engagement, [ask], only=[c for c in contact_ids if c not in emailed], email=False)]
 
 
 def was_open_to_clients(ask: Mapping[str, Any]) -> bool:
@@ -564,44 +578,43 @@ def was_open_to_clients(ask: Mapping[str, Any]) -> bool:
 
 async def notify_team_reply(db: AsyncSession, engagement: Mapping[str, Any], ask: Mapping[str, Any],
                             author: CurrentUser, *, kind: str = REPLY) -> list[PendingEmail]:
-    """The team replied (or followed up): the tagged contacts with portal access. Not for a request the client cannot see."""
+    """The team replied (or followed up): the tagged contacts with portal access. Not for a request the client cannot see.
+    Where the request says who it was last sent to (``emailContacts``), only they are emailed."""
 
     if not was_open_to_clients(ask):
         return []
-    people = [p for p in await client_users(db, engagement, contacts_of(ask)) if p["id"] != author.id]
+    last = email_contacts_of(ask)
+    people = [p for p in await client_users(db, engagement, [*contacts_of(ask), *(last or [])]) if p["id"] != author.id]
     if not people:
         return []
+    emailed = [p for p in people if last is None or p["contact_id"] in last]
     ask_id = str(ask["id"])
     follow_up = kind == FOLLOW_UP
     headline = "Your audit team is following up on a request." if follow_up else "Your audit team replied to a request."
-    return await _notify(
-        db, engagement, people, kind=kind, ask_id=ask_id,
-        title=("Follow-up: " if follow_up else "Your audit team replied: ") + title_of(ask),
-        link=client_link(engagement["id"], ask_id), mail=_client_mail(engagement, ask, headline),
-        burst=not follow_up)
+    title = ("Follow-up: " if follow_up else "Your audit team replied: ") + title_of(ask)
+    link = client_link(engagement["id"], ask_id)
+    quiet = [p for p in people if p not in emailed]
+    return [*await _notify(db, engagement, emailed, kind=kind, ask_id=ask_id, title=title, link=link,
+                           mail=_client_mail(engagement, ask, headline), burst=not follow_up),
+            *await _notify(db, engagement, quiet, kind=kind, ask_id=ask_id, title=title, link=link, mail=None)]
 
 
 async def notify_reopened(db: AsyncSession, engagement: Mapping[str, Any], ask: Mapping[str, Any],
                           actor: CurrentUser) -> list[PendingEmail]:
-    """A resolved request was reopened: the tagged contacts with portal access (a client email carries no title)
-    and the assignees, never the person who reopened it. Not for a request the client cannot see (never sent)."""
+    """A closed or withdrawn request was reopened: a notification in the app for the tagged contacts with portal access
+    (not for a request the client cannot see) and for the assignees, never the person who reopened it. Reopening
+    emails nobody: decided 1 January 2027."""
 
-    ask_id, pending = str(ask["id"]), []
+    ask_id = str(ask["id"])
     if was_open_to_clients(ask):
         clients = [p for p in await client_users(db, engagement, contacts_of(ask)) if p["id"] != actor.id]
-        if clients:
-            pending += await _notify(
-                db, engagement, clients, kind=REOPENED, ask_id=ask_id, title=f"Request reopened: {title_of(ask)}",
-                link=client_link(engagement["id"], ask_id),
-                mail=_client_mail(engagement, ask, "Your audit team has reopened a request."))
+        await _notify(db, engagement, clients, kind=REOPENED, ask_id=ask_id, title=f"Request reopened: {title_of(ask)}",
+                      link=client_link(engagement["id"], ask_id), mail=None)
     team = [p for p in await _team_users(db, engagement, assignees_of(ask)) if p["id"] != actor.id]
-    if team:
-        who = name_of(actor)
-        pending += await _notify(
-            db, engagement, team, kind=REOPENED, ask_id=ask_id, title=f"{who} reopened a request: {title_of(ask)}",
-            link=team_link(engagement["id"], ask_id),
-            mail=Mail(headline=f"{who} reopened a request in Sustentra.", link_path=team_link(engagement["id"], ask_id)))
-    return pending
+    await _notify(db, engagement, team, kind=REOPENED, ask_id=ask_id,
+                  title=f"{name_of(actor)} reopened a request: {title_of(ask)}",
+                  link=team_link(engagement["id"], ask_id), mail=None)
+    return []
 
 
 async def notify_client_reply(db: AsyncSession, engagement: Mapping[str, Any], ask: Mapping[str, Any],
@@ -676,7 +689,7 @@ async def check_follow_up_allowed(db: AsyncSession, engagement: Mapping[str, Any
 
     if ask.get("state") != rs.REQUESTED:
         raise NotificationError(409, "request_not_open")
-    if not contacts_of(ask):
+    if not contacts_of(ask) and not email_contacts_of(ask):
         raise NotificationError(422, "no_client_contacts")
     last = (await db.execute(
         text("SELECT extract(epoch FROM now() - max(created_at)) FROM audit_logs WHERE org_id = :org "
