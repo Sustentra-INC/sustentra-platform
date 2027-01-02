@@ -4,8 +4,8 @@ Reads "2026 Government GHG Conversion Factors for Company Reporting.xlsx" and wr
 ``reference-data/emission-factors/desnz_ghg_conversion_2026.json``: the Scope 1 fuel and vehicle tables and the Scope 2
 electricity, heat and steam tables (the Scope 1 "Refrigerant & other" sheet is left out), transmission and distribution
 (Scope 3), and "Bioenergy" and "Outside of scopes" (biogenic), those two on net calorific value. Every factor is kg CO2e:
-the total, and kg CO2e of CO2, CH4 and N2O, on the
-publication's AR5 GWPs. Nothing is converted and AR5 is not backed out. An empty cell is null.
+the total, and kg CO2e of CO2, CH4
+and N2O, on the publication's AR5 GWPs. Nothing is converted and AR5 is not backed out. An empty cell is null.
 
 This is NOT the shape ``EmissionFactorReference`` reads (that one holds the mass of each gas), so no calculation uses
 the file and the source stays ``available: false`` in ``sources.json``. The workbook is not committed: its sha256 is
