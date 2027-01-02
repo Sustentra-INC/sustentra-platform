@@ -220,6 +220,13 @@ def _one_line_per_facility(request: pytest.FixtureRequest, monkeypatch: pytest.M
 def _accepted_choices_when_none_is_attached(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
     if request.node.get_closest_marker("methodology_gate"):
         return
+    accept_when_none_is_attached(monkeypatch)
+
+
+def accept_when_none_is_attached(monkeypatch: pytest.MonkeyPatch) -> None:
+    """AR5 and the 2025 Hub as accepted, where an engagement has no Methodology choice (``scripts/ask_eval`` uses it too:
+    its engagement would have no total otherwise)."""
+
     from backend.app.services import methodology_gwp
     from backend.app.services.engagement_recalculation_service import EngagementRecalculationService
 

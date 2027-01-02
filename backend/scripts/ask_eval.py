@@ -222,11 +222,14 @@ def run(asked: list[str], seed: int, max_usd: float, model: str = "", planted: i
     # imported here: the test helpers read the database addresses when they load
     import asyncio
 
+    import pytest
+
     from backend.app.api import assistant, documents, evidence_tree, recalculation
     from backend.app.core.config import Settings
     from backend.app.services import ask_sustentra as ask
     from backend.app.services.engagement_recalculation_service import EngagementRecalculationService
     from backend.app.services.evidence_tree_service import EvidenceTreeService
+    from backend.tests.conftest import accept_when_none_is_attached
     from backend.tests.db import ask_world
     from backend.tests.db.test_engagements import BASE, ORIGIN, _admin, _seed, call
     from backend.tests.services.test_engagement_recalculation_service import FakeStore
@@ -260,6 +263,8 @@ def run(asked: list[str], seed: int, max_usd: float, model: str = "", planted: i
     outcomes: Counter[str] = Counter()
     spent = 0
     quiet = logging.root.manager.disable
+    choices = pytest.MonkeyPatch()
+    accept_when_none_is_attached(choices)  # a GWP set and a factor source, as in the tests: the totals need them
     logging.disable(logging.CRITICAL)  # the app's own log lines, in JSON, between the answers
     try:
         asyncio.run(_seed())
@@ -295,6 +300,7 @@ def run(asked: list[str], seed: int, max_usd: float, model: str = "", planted: i
             spent += _planted(world, planted, settings, round(max_usd * 1e6) - spent)
     finally:
         logging.disable(quiet)
+        choices.undo()
         for (module, name, _), value in zip(swaps, before, strict=True):
             setattr(module, name, value)
     print(f"Outcomes: {dict(outcomes)}. Cost: ${spent / 1e6:.2f}.")
