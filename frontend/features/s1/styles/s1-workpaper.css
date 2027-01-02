@@ -4642,7 +4642,7 @@ th .s1-cp-unit { white-space: nowrap; }
 .s1-cp-signoff .s1-signoff__label { --sep: var(--sp-3); display: flex; flex-wrap: wrap; min-width: 0; margin-left: calc(-1 * var(--sep)); clip-path: inset(0 0 0 var(--sep)); }
 .s1-cp-signoff .s1-signoff__who::before, .s1-cp-signoff .s1-signoff__date::before { content: ""; display: inline-block; width: var(--sep); text-align: center; }
 .s1-cp-signoff .s1-signoff__date::before { content: "·" / ""; }
-.s1-cp-signoff .s1-signoff__sep { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.s1-cp-signoff .s1-signoff__sep { position: absolute; width: var(--hairline-width); height: var(--hairline-width); overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* A signed line asks for the width of the pill on one line (three-letter initials included); the other columns give. */
 .s1-cp-lines--signoff:has(.s1-signoff--signed) .s1-cp-notes-col { width: calc(var(--icon-button-size) * 8); }
 /* A stale line: what is said about it first, then Accept, Undo accept and Note together on the next line. */
