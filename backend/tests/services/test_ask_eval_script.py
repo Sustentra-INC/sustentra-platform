@@ -51,7 +51,7 @@ def test_the_cap_is_always_given_and_at_most_five_dollars(given: list[str], monk
     assert ask_eval.main(given) == 2 and "--max-usd" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize(("outcomes", "code"), [({"answered": 2}, 0), ({"answered": 1, ask_eval.CAPPED: 1}, 1), ({"stopped early": 1}, 1), (None, 2)])
+@pytest.mark.parametrize(("outcomes", "code"), [({"answered": 2}, 0), ({"answered": 1, ask_eval.CAPPED: 1}, 1), ({"stopped early": 1}, 1), ({"answered": 3, ask_eval.FAILED: 1}, 1), (None, 2)])
 def test_a_run_that_is_cut_short_says_so_in_its_exit_code(outcomes: dict[str, int] | None, code: int, monkeypatch: pytest.MonkeyPatch) -> None:
     for name in ("ENVIRONMENT", *LOCAL):
         monkeypatch.setenv(name, LOCAL.get(name, ""))
