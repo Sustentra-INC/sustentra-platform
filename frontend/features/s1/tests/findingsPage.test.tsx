@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const server = vi.hoisted(() => ({
@@ -31,7 +32,8 @@ vi.mock("../../../lib/api", async (importOriginal) => {
 import { ApiError } from "../../../lib/api";
 import type { CalculationLine, Recalculation } from "../api/recalculation";
 import { signoffKey, type SignoffState } from "../api/signoffs";
-import { resetDrafts, unsavedFindings } from "../components/findings/drafts";
+import type { FindingsField } from "../api/findingsPage";
+import { changedSinceShown, loaded, resetDrafts, unsavedFindings, useField } from "../components/findings/drafts";
 import { SummaryTable } from "../components/findings/VerificationSummary";
 import { FieldsContext } from "../components/findings/FieldInput";
 import { FindingsPage } from "../components/findings/FindingsPage";
@@ -566,6 +568,249 @@ describe("what an independent review found", () => {
     for (const selector of [".s1-fc .s1-out-meta dd", ".s1-fc-table th.s1-vp-name", ".s1-fc-entry", ".s1-fc-people li > span", ".s1-fc-trail .s1-state"]) {
       expect(wraps).toContain(selector);
     }
+  });
+
+  const pageChanged = (fields: string[]) => new ApiError(409, "page_changed", { detail: "page_changed", fields }, null);
+  /** Bo changes Conclusions after Ana's page was read; Ana, who typed nothing, presses Accept. */
+  async function changedByBo() {
+    const stored = keeping("What I read", 1);
+    drawSigning(async () => {
+      stored.value = "What Bo wrote";
+      stored.version = 2;
+      server.get["findings-fields"] = () => ({ items: [field(stored.value, stored.version, "Bo")] });
+      throw pageChanged(["conclusions"]);
+    });
+    await waitFor(async () => expect((await conclusions()).value).toBe("What I read"));
+    await press(ACCEPT);
+    await screen.findByText(/Changed by Bo/);
+    return stored;
+  }
+
+  it("B1: with nothing typed, only the other person's text can be taken; typing brings both choices back", async () => {
+    await changedByBo();
+    expect(screen.getByText(/Changed by Bo · /).textContent).toMatch(/^Changed by Bo · /);
+    expect(screen.getByText("What Bo wrote")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Use theirs" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Keep mine" })).toBeNull();
+    const input = await typeIn("What I read, and more");
+    expect(screen.getByText(/Changed by Bo/).textContent).toMatch(/^Not saved\. Changed by Bo · /);
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Keep mine" })));
+    expect(server.puts).toEqual([{ field: "conclusions", value: "What I read, and more", base_version: 2 }]);
+    expect(input.value).toBe("What I read, and more");
+  });
+
+  it("B2: nothing is signed while the evidence tree could not be read, and the page is read again", async () => {
+    const good = server.get["evidence-tree"]!;
+    let reads = 0;
+    server.get["evidence-tree"] = () => {
+      reads += 1;
+      throw new Error("down");
+    };
+    const sent: { basis: string }[] = [];
+    drawSigning(async (...args) => {
+      sent.push(args[3]!);
+      if (!args[3]!.basis) throw pageChanged([]);
+      return {} as SignoffState;
+    });
+    await summary();
+    await press(ACCEPT);
+    await waitFor(() => expect(reads).toBe(2));
+    server.get["evidence-tree"] = good;
+    await press(REVIEW);
+    await summary();
+    await press(ACCEPT);
+    expect(sent.map((s) => s.basis)).toEqual(["", "", "B1"]);
+  });
+
+  describe("B2: no other read of the page may fail and still allow a sign-off", () => {
+    const signed = async () => {
+      const sent: { basis: string }[] = [];
+      const post = async (...args: Parameters<SignOffContextValue["post"]>) => {
+        sent.push(args[3]!);
+        if (!args[3]!.basis) throw pageChanged([]);
+        return {} as SignoffState;
+      };
+      return { sent, post };
+    };
+    const down = () => {
+      throw new Error("down");
+    };
+
+    it("the typed fields, which are then read again and not shown as somebody's change", async () => {
+      const { sent, post } = await signed();
+      server.get["findings-fields"] = down;
+      drawSigning(post);
+      await summary();
+      server.get["findings-fields"] = () => ({ items: [field("Bo's words", 1, "Bo")] });
+      await press(ACCEPT);
+      await waitFor(async () => expect((await conclusions()).value).toBe("Bo's words"));
+      expect(screen.queryByText(/Changed by/)).toBeNull();
+      await press(ACCEPT);
+      expect(sent.map((s) => s.basis)).toEqual(["", "B1"]);
+    });
+
+    it("the sign-offs, the figures, their basis and the registered findings", async () => {
+      const { sent, post } = await signed();
+      drawSigning(post, [], { unread: true });
+      await summary();
+      await press(ACCEPT);
+      cleanup();
+      const figures = server.get.recalculation!;
+      server.get.recalculation = down;
+      drawSigning(post);
+      await screen.findByText(/Could not load the results\./);
+      await press(ACCEPT);
+      cleanup();
+      server.get.recalculation = figures;
+      server.get["review-basis"] = down;
+      drawSigning(post);
+      await summary();
+      await press(ACCEPT);
+      cleanup();
+      server.get["review-basis"] = () => ({ basis: "B1" });
+      render(
+        <SignOffContext.Provider value={context([], { post })}>
+          <FindingsPage engagement={{ ...engagementConfig, engagementId: "ENG-1" }} findings={[]} findingsUnread userId="u1" canWrite onError={() => false} />
+        </SignOffContext.Provider>
+      );
+      await summary();
+      await press(ACCEPT);
+      expect(sent.map((s) => s.basis)).toEqual(["", "", "", ""]);
+    });
+
+    it("the review trail, when it could not be read again", async () => {
+      const { sent, post } = await signed();
+      const good = server.get["review-trail"]!;
+      drawSigning(post);
+      await summary();
+      await trailRow();
+      server.get["review-trail"] = down;
+      await press(ACCEPT); // signs, and the trail is read again: that read fails
+      server.get["review-trail"] = good;
+      await press(ACCEPT); // refused, and the trail is read again
+      await press(ACCEPT);
+      expect(sent.map((s) => s.basis)).toEqual(["B1", "", "B1"]);
+    });
+  });
+
+  it.each([
+    ["1,234", "1234", "1,235", "1235"],
+    [" \u22121,234.5 ", "-1234.5", "-1,234", "-1234"],
+  ])("B3: %s (kept as %s) with a lost answer, then %s, is not a conflict with oneself", async (first, kept, then, last) => {
+    const clean = (value: string) => value.trim().replace("\u2212", "-").replaceAll(",", "");
+    const number = (value: string, version: number) => ({ ...field(value, version), field: "corrected_location" });
+    const stored = { value: "", version: 0, lose: true };
+    server.put = (_, body) => {
+      if (clean(body.value) !== stored.value) {
+        if (body.base_version !== stored.version) throw new ApiError(409, "field_changed", { detail: "field_changed", current: number(stored.value, stored.version) }, null);
+        stored.value = clean(body.value);
+        stored.version += 1;
+      }
+      if (stored.lose) {
+        stored.lose = false;
+        throw new TypeError("Failed to fetch");
+      }
+      return number(stored.value, stored.version);
+    };
+    draw();
+    await summary();
+    const input = screen.getByRole("textbox", { name: "Corrected misstatement, location-based" });
+    await waitFor(() => expect((input as HTMLInputElement).readOnly).toBe(false));
+    fireEvent.change(input, { target: { value: first } });
+    await act(async () => void fireEvent.blur(input));
+    expect(stored.value).toBe(kept);
+    fireEvent.change(input, { target: { value: then } });
+    await act(async () => void fireEvent.blur(input));
+    expect(screen.queryByText(/Changed by/)).toBeNull();
+    expect(stored.value).toBe(last);
+  });
+
+  it("B3: a comma in a text is a change like any other", async () => {
+    const stored = keeping("", 0);
+    draw();
+    stored.lose = true;
+    const input = await typeIn("Yes, all");
+    await act(async () => void fireEvent.blur(input));
+    stored.value = "Yes all"; // someone else took the comma out before the answer was known to be lost
+    await typeIn("Yes, all of it");
+    await act(async () => void fireEvent.blur(input));
+    expect(await screen.findByText(/Changed by/)).toBeTruthy();
+  });
+
+  it.each(["Use theirs", "Keep mine"])("B4: %s in an open conflict goes by what the other person saved last", async (choice) => {
+    const stored = keeping("Old", 1);
+    const page = draw();
+    await waitFor(async () => expect((await conclusions()).value).toBe("Old"));
+    Object.assign(stored, { value: "Bo, first", version: 2 });
+    const input = await typeIn("Mine");
+    await act(async () => void fireEvent.blur(input));
+    expect(await screen.findByText("Bo, first")).toBeTruthy();
+    // Bo saves again; the page is left and opened again with the conflict still open.
+    Object.assign(stored, { value: "Bo, second", version: 3 });
+    page.unmount();
+    draw();
+    expect(await screen.findByText("Bo, second")).toBeTruthy();
+    expect(screen.queryByText("Bo, first")).toBeNull();
+    server.puts = [];
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: choice })));
+    expect((await conclusions()).value).toBe(choice === "Use theirs" ? "Bo, second" : "Mine");
+    expect(server.puts).toEqual(choice === "Use theirs" ? [] : [{ field: "conclusions", value: "Mine", base_version: 3 }]);
+    expect(stored.value).toBe(choice === "Use theirs" ? "Bo, second" : "Mine");
+  });
+
+  it("B4: an open conflict takes a later save named by a refused sign-off, and never an older one", () => {
+    const scope = "u1|ENG-9";
+    const of = (value: string, version: number) => field(value, version, "Bo") as FindingsField;
+    const Show = () => <>{JSON.stringify(useField(scope, "conclusions"))}</>;
+    const { container } = render(<Show />);
+    const now = () => JSON.parse(container.textContent!) as { saved: FindingsField; draft?: { theirs: FindingsField } };
+    act(() => loaded(scope, [of("one", 1)]));
+    act(() => changedSinceShown(scope, ["conclusions"], [of("two", 2)]));
+    act(() => changedSinceShown(scope, ["conclusions"], [of("three", 3)]));
+    expect(now().draft!.theirs.value).toBe("three");
+    act(() => changedSinceShown(scope, ["conclusions"], [of("two", 2)]));
+    expect([now().draft!.theirs.value, now().saved.value]).toEqual(["three", "three"]);
+  });
+
+  describe("B5: a sign-off whose answer was lost", () => {
+    const WRONG = /The sign-off wasn't saved/;
+    const own = { target_type: "page", target_key: "findings_and_conclusions" } as const;
+
+    /** The app's part: the states are read again on refresh. */
+    function App({ post, read }: { post: SignOffContextValue["post"]; read: () => SignoffState[] }) {
+      const [states, setStates] = useState<SignoffState[]>([]);
+      return (
+        <SignOffContext.Provider value={context(states, { post, refresh: () => setStates(read()) })}>
+          <FindingsPage engagement={{ ...engagementConfig, engagementId: "ENG-1" }} findings={[]} userId="u1" canWrite onError={() => false} />
+        </SignOffContext.Provider>
+      );
+    }
+    const state = (): SignoffState => ({ ...accepted("x"), ...own });
+
+    it.each([[ACCEPT, true], [ACCEPT, false], [REVIEW, true], [REVIEW, false]] as const)("%s, saved: %s", async (button, saved) => {
+      let kept = false;
+      render(
+        <App
+          post={async () => {
+            kept = saved;
+            if (saved && button === ACCEPT) {
+              server.get["review-trail"] = () => ({ items: emptyTrail.map((p) => (p.page === own.target_key ? { ...p, accepted: [person("Sam Lee")] } : p)) });
+            }
+            throw new TypeError("Failed to fetch");
+          }}
+          read={() => (kept && button === REVIEW ? [state()] : [])}
+        />
+      );
+      await summary();
+      await press(button);
+      const row = await trailRow();
+      if (saved) {
+        await waitFor(() => expect(row.textContent).toMatch(/Sam Lee · |Reviewed by SL/));
+        expect(row.textContent).not.toMatch(WRONG);
+      } else {
+        expect(row.textContent).toMatch(WRONG);
+      }
+    });
   });
 
   it("ties a field's problem to its box and lets the text set its own direction", async () => {
