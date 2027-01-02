@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from backend.app.api import request_replies as rr
+from backend.app.services import request_reply_service as replies
 from backend.tests.db.test_client_portal import (  # noqa: F401 - the autouse fixtures
     BASE,
     DANA,
@@ -190,6 +191,34 @@ def test_a_reply_whose_upload_outlasts_a_send_again_is_still_the_latest_move(mon
     reply, again = asyncio.run(both())
     assert (reply.status_code, again.status_code) == (201, 200), (reply.text, again.text)
     assert status_of(engagement) == "awaiting_review"
+
+
+def test_a_reply_arriving_while_a_send_again_is_in_progress_waits_for_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    engagement, dana, _, dana_token, _ = two_clients()
+    send(engagement, **MESSAGE, recipients=to(dana))
+    seen = ask_of(engagement)["history"][-1]["at"]
+    activity, paused = replies.activity, []
+
+    async def pause_after_the_check(*args: Any, **kwargs: Any) -> Any:
+        found = await activity(*args, **kwargs)
+        if not paused:  # the send's own out-of-date check: it has looked and not yet written
+            paused.append(True)
+            await asyncio.sleep(1.5)
+        return found
+
+    monkeypatch.setattr(replies, "activity", pause_after_the_check)
+
+    async def both() -> tuple[Any, Any]:
+        again = asyncio.create_task(_send("POST", f"{BASE}/{engagement}/requests/send", "a_member",
+                                          body={"askIds": ["ASK-1"], "again": True, "seenActivityAt": seen}))
+        await asyncio.sleep(0.5)
+        reply = await _send("POST", f"{PORTAL}/engagements/{engagement}/requests/ASK-1/replies", dana_token,
+                            data={"body": "here"})
+        return await again, reply
+
+    again, reply = asyncio.run(both())
+    assert (again.status_code, reply.status_code) == (200, 201), (again.text, reply.text)
+    assert status_of(engagement) == "awaiting_review"  # never sent over without anyone having seen it
 
 
 def test_a_client_reply_while_closed_shows_response_received_after_a_reopen() -> None:
