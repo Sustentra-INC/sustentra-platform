@@ -277,18 +277,6 @@ describe("a backend card as printed", () => {
     expect(asPrinted("activity_quantity", "1250", "MWh", thousands()())).toEqual({ number: "1,250", unit: "MWh" });
   });
 
-  it("opens ton-hours in the screen's word, and sends the read's name back", () => {
-    const read = () => reviewValuesFromFields([field(candidate("activity_quantity", "900", 900, { unit: "ton_hour" }))], [DOC]);
-    const { card, onPersistCorrect } = renderBill(undefined, undefined, read);
-    fireEvent.click(within(card()).getByRole("button", { name: "Correct" }));
-    expect(screen.getByLabelText("Unit")).toHaveValue("ton-hours");
-    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "Typo in the read" } });
-    expect(screen.getByRole("button", { name: "Save correction" })).toBeDisabled();
-    fireEvent.change(screen.getByLabelText("Value"), { target: { value: "950" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save correction" }));
-    expect(onPersistCorrect).toHaveBeenCalledWith(expect.anything(), { value: "950", unit: "ton_hour" }, "Typo in the read");
-  });
-
   it("asks the client in words that quote the bill, and saves the request's period as data", () => {
     const onSaveAsk = vi.fn();
     const { card } = renderBill(undefined, onSaveAsk);

@@ -1591,7 +1591,7 @@ function ValueCard({
                 e.preventDefault();
                 if (!canSave) return;
                 setReasonError(null);
-                void onCorrect({ value: draftValue.trim(), unit: unitSent(draftUnit.trim()) }, draftReason).then((refusal) => {
+                void onCorrect({ value: draftValue.trim(), unit: draftUnit.trim() }, draftReason).then((refusal) => {
                   if (!refusal) return;
                   setReasonError(correctionReasonError(refusal));
                   setEditing(true);
@@ -1734,14 +1734,9 @@ function correctsAsPrinted(v: ReviewValue): boolean {
   return Boolean(v.asPrinted?.converted) && !v.asPrinted?.unitGuessed && IN_PRINTED_UNIT.has(v.methodologyFieldId ?? "");
 }
 
-/** The unit box's words for a unit the read names differently; sent back under the read's name. */
-const UNIT_BOX_WORDS: Record<string, string> = { ton_hour: "ton-hours" };
-const unitSent = (typed: string) => Object.keys(UNIT_BOX_WORDS).find((name) => UNIT_BOX_WORDS[name] === typed) ?? typed;
-
 /** What a correction opens with: a quantity or heat content stored in another unit as its card shows it, anything else as stored. */
 function toCorrect(v: ReviewValue): { value: string; unit: string } {
-  const own = correctsAsPrinted(v) && v.asPrinted ? v.asPrinted : v;
-  return UNIT_BOX_WORDS[own.unit] ? { value: own.value, unit: UNIT_BOX_WORDS[own.unit] } : own;
+  return correctsAsPrinted(v) && v.asPrinted ? v.asPrinted : v;
 }
 
 /** A value as it is quoted where the "used in the calculation" line does not stand beside it. */
