@@ -193,3 +193,25 @@ def test_the_rules_and_the_ai_agree_on_a_multiplied_figure() -> None:
     figure = next(i for i in rule["items"] if i["field_name"] == "activity_quantity")
     item, _ = read("electricity", rows, "1,250", "kWh")
     assert item["normalized_value"] == figure["normalized_value"] == 1_250
+
+
+@pytest.mark.parametrize("value", ["1,250", "1,250,000"])
+@pytest.mark.parametrize("note", ["All quantities in thousands", "Usage shown in thousands of kWh"])
+def test_a_note_above_an_electricity_table_multiplies_once_and_the_figure_waits(note: str, value: str) -> None:
+    rows = table("electricity", "kWh")
+    item, _ = read("electricity", [rows[0], (1, note), *rows[1:]], value, "kWh")
+    assert item["normalized_value"] == pytest.approx(1_250) and HELD in item["validation_flags"]
+    assert af.AI_DISAGREES not in item["validation_flags"]
+
+
+@pytest.mark.parametrize("kind", [k for k in KINDS if k != "electricity"])
+def test_a_note_above_another_table_keeps_the_printed_number(kind: str) -> None:
+    rows, u = table(kind, KINDS[kind][1]), KINDS[kind][1]
+    item, _ = read(kind, [rows[0], (1, "All quantities in thousands"), *rows[1:]], "1,250", u)
+    assert item["normalized_value"] == stored(kind, 1_250) and HELD in item["validation_flags"]
+
+
+def test_a_note_about_revenue_over_an_electricity_table_changes_nothing() -> None:
+    rows = table("electricity", "kWh")
+    item, _ = read("electricity", [rows[0], (1, "Revenue in thousands"), *rows[1:]], "1,250", "kWh")
+    assert item["normalized_value"] == pytest.approx(1.25) and HELD not in item["validation_flags"]

@@ -113,6 +113,25 @@ class PageScales:
             return None if self.speaks else 1
         return found.pop() if len(found) == 1 else None
 
+    def by_note(self, said: Said, unit: str, lines: Sequence[DocumentLine]) -> int | None:
+        """What a held electricity figure is shown multiplied by, when a note above its table gives its scale: the
+        electricity reader's own rule (``Scales.factor_by_note``). It still waits for a person."""
+
+        if self.scales is None or not lines:
+            return None
+        plain, holds = re.sub(r"[, ]", "", said.value), _printed(said.value)
+        found: set[int | None] = set()
+        for line in lines:
+            reference = str(line.source_reference.get("source_reference_id") or "")
+            for at, one in enumerate(self.scales.lines):
+                for cell in one.cells:
+                    if (cell.block_id == line.block_id or (reference and cell.source_reference_id == reference)) and holds.search(cell.text):
+                        own, loose = self.scales.of(at, cell, (), None, plain, unit)
+                        found.add(self.scales.factor_by_note(at, own, loose, unit) if self._named(at, unit) else None)
+        factor = found.pop() if len(found) == 1 else None
+        stated = {m.factor for m in said.marks if not m.restates(unit)}
+        return factor if factor is not None and stated <= {factor} and said.applied in (1, factor) else None
+
     def _named(self, at: int, unit: str) -> bool:
         """Whether the page prints ``unit`` for the figures of a line: on the line, else on the nearest one above that
         prints any. The AI may state the scale by another unit ("(000)" over kg read as tonnes): multiplied again, that

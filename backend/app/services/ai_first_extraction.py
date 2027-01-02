@@ -1110,7 +1110,9 @@ def _checked_value(reading: Any, target: Mapping[str, Any], part_lines: Sequence
             factor = scales.factor(replace(said, value=raw), _unit_key(unit), places, str(reading.quote))
             if factor is None:
                 flags = (UNIT_AMBIGUOUS_FLAG,)
-            elif factor != 1:
+                if canonical_type_id == ELECTRICITY_TYPE:  # shown in thousands as the reader does, and still held
+                    factor = scales.by_note(replace(said, value=raw), _unit_key(unit), places)
+            if factor not in (None, 1):
                 figure = raw
                 raw, number = multiplied(number, factor)
         try:
