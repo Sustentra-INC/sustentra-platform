@@ -7,6 +7,15 @@ No migration, no new route. **Recalculated figures can move on deploy** for reco
 - The calculation rules version is raised (`2027-01-01-older-accepts`), so sign-offs made before read "changed since signing" (`stale_parts: ["rules"]`).
 - From now on a signed calculation line also reads as changed when its figure moves, or when the figure cannot be checked. See `comments-and-signoff.md`.
 
+## Replacements where files are identical (1 Jan 2027)
+
+No migration, no new route or field. **Recalculated figures can differ** where a replaced or replacing file has an identical copy. A replacement holds for the bytes, not only the file named:
+
+- What a file replaces stays replaced while any identical file of it is left that a person has not set aside (withdrawn, marked a duplicate). The copy that counts stands for it, and is the one `superseded_by` names.
+- A file identical to a replaced one does not count either. It is listed as a duplicate ("Exact copy of ..."). A restored file (`not_duplicate`) still counts by itself.
+- Where the old bytes are later sent back as the replacement of their replacement, they count again, once.
+- Where identical files are involved, two replacements that go round through a part of a split file are ignored, as any loop is.
+
 ## Review fixes: emailed answers, identical files (31 Dec 2026)
 
 `POST .../replies` with `receivedByEmailFrom` answers `409 idempotency_key_reused` for a key used by another kind of reply. Identical files of an engagement are always one document that counts. A failed upload that was never read or used (no read, value, decision, note, comment, sign-off or request link) is replaced by the same file sent again under the same name: same `documentId`, now whole, and it is returned as a new upload (`exact_duplicate_of: null`). A file whose reading failed, or that holds anything, stays the original and the new one is its copy. Which identical file counts: the first one not set aside, as before, unless nobody has judged a figure of it and another has an accepted or typed one; a failed upload also gives way to one that was read. The documents split off a file count as its own here (one set aside by itself counts as judged). The first one stays when a restored file of the group has an accepted figure, or a part of a part does. When a client upload fails after another file was already stored as its copy, that other file becomes the document that counts and the failed one its copy.
