@@ -375,6 +375,25 @@ def _apply_fugitive(categories: dict[str, calc.CategoryResult | None], members: 
     return True
 
 
+def drop_left_only(categories: dict[str, calc.CategoryResult | None], built: Built) -> None:
+    """A category of 0 whose lines count nothing but hold bills of sites left out has no figure, as it would have
+    without those bills: never a 0."""
+
+    left: set[str] = set()
+    counting: set[str] = set()
+    for line in [*built.lines, *built.unplaced]:
+        family = FAMILY_OF.get(str(line.get("counts_toward")))
+        if family is not None:
+            left.update([ROLLUP_SOURCE[family]] if id(line) in built.with_left else [])
+            counting.update([ROLLUP_SOURCE[family]] if id(line) in built.counting else [])
+    for name, category in categories.items():
+        source = name.removesuffix("_location_based").removesuffix("_market_based")
+        source = "purchased_steam" if source == "purchased_heating" else source
+        if category is not None and source in left - counting and not category.total_co2e \
+                and not category.biogenic_co2_t:
+            categories[name] = None
+
+
 def certificate_items(certificates: list[Any], built: Built) -> list[dict[str, Any]]:
     """Certificates are allocated across the facilities' full consumption (coverage = certificates / total MWh), but a
     facility below 100% (or outside the boundary) is counted at its share. Whether certificates are consolidated at

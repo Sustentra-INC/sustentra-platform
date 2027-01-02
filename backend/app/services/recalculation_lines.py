@@ -311,6 +311,8 @@ class Built:
     run_shares: dict[int, list[tuple[tuple[str, ...], dict[str, float], float, float]]] = field(default_factory=dict)
     unfigured: set[int] = field(default_factory=set)
     below_for_left_out: set[int] = field(default_factory=set)  # lines under 100% only for sites left out
+    with_left: set[int] = field(default_factory=set)  # lines holding a bill of a site left out
+    counting: set[int] = field(default_factory=set)  # lines counting anything else
     per_record: set[int] = field(default_factory=set)  # lines whose CH4 and N2O come from each record
 
 
@@ -2399,6 +2401,12 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
                            "Try again, and report it if it persists."})
             continue
         _mark_left_out(item, bucket, builder.left_bills)
+        if any(id(c.record) in builder.left_bills for c in bucket.contribs):
+            built.with_left.add(id(item))
+        if bucket.groups or bucket.no_evidence or any(
+                c.in_total and id(c.record) not in builder.left_bills and (c.family != "steam" or c.terms)
+                for c in bucket.contribs):
+            built.counting.add(id(item))
         if any(id(c.record) in builder.left_bills for c in bucket.contribs) and all(
                 builder.bill_shares.get(id(c.record), 100.0) == 100.0 for c in bucket.contribs
                 if id(c.record) not in builder.left_bills):

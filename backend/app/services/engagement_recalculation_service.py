@@ -1363,6 +1363,7 @@ class EngagementRecalculationService:
                 "message": "The consolidated shares could not be applied to the totals, so they are not share-adjusted. "
                            "Try again, and report it if it persists."}
                 for source in sorted(set(share_totals.ROLLUP_SOURCE.values()))]
+        share_totals.drop_left_only(categories, built)
         unapplied += built.share_items
         unapplied += share_totals.certificate_items([] if locked_contract else inputs.certificates, built)
         if unapplied:

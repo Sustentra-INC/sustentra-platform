@@ -749,3 +749,11 @@ def test_a_listed_site_at_zero_is_still_a_second_share() -> None:
     result = _service(store).recalculate(held, _own, line_decisions=events, with_traces=True)
     said = result["calculation_lines"][0]["decisions"]
     assert [d["reason"] for d in said["not_applied"]] == ["line_mixes_shares"] and not said["applied"]
+
+
+def test_a_left_out_steam_bill_leaves_no_figure_of_zero() -> None:
+    counted = steam(600, "Sparks Yard")  # in no list, so its bill waits and is on no line
+    alone = recalculated([counted])
+    both = recalculated([counted, steam(500, "Reno Depot")])
+    assert alone["scope_totals"]["scope2_location"] is None
+    assert both["scope_totals"]["scope2_location"] is None  # was 0.0
