@@ -279,6 +279,29 @@ describe("something sent that fails after its document was left", () => {
     expect(await banner("Your changes to jan.pdf weren't saved")).toHaveTextContent("Something went wrong on our side. Try again.");
   });
 
+  it("is not named on another engagement's screens: it waits on its own", async () => {
+    server.record = false;
+    await openDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Correct" }));
+    const boxes = within(document.querySelector<HTMLFormElement>(".s1-xr-edit")!).getAllByRole("textbox");
+    fireEvent.change(boxes[0], { target: { value: "412" } });
+    fireEvent.change(boxes[boxes.length - 1], { target: { value: "Read wrong" } });
+    const fail = answers(500, { detail: "Internal" });
+    fireEvent.click(screen.getByRole("button", { name: "Save correction" }));
+    await close();
+    const open = async (name: string) => {
+      fireEvent.click(screen.getByRole("button", { name: "Switch engagement" }));
+      await settle();
+      fireEvent.click(screen.getByRole("radio", { name }));
+      await settle();
+    };
+    await open("Bolt");
+    await fail();
+    expect(document.body).not.toHaveTextContent("jan.pdf");
+    await open("Acme");
+    expect(await banner("Your changes to jan.pdf weren't saved")).toBeInTheDocument();
+  });
+
   it("so are an Accept, a rejection and an Accept all in the review of the values one by one", async () => {
     server.record = false;
     for (const send of [

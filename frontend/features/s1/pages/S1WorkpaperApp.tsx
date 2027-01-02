@@ -1,7 +1,7 @@
 "use client";
 
 import type { MethodologyLogEntry } from "../utils/engagementActivity";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import {
   getSignedInUser,
@@ -407,8 +407,13 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const [endedUnsaved, setEndedUnsaved] = useState<{ signIn: string | null; what: keyof typeof SESSION_ENDED } | null>(null);
   const ended = useRef(false);
   // Edits a document could not save when it went away. Said on every screen, as the reviewer may be on any.
-  const [lostEdits, setLostEdits] = useState<WorkspaceProblem[]>([]);
-  const addLostEdit = useCallback((lost: WorkspaceProblem) => setLostEdits((cur) => [...cur.filter((l) => l.title !== lost.title), lost]), []);
+  // Each names its document, so it is said only in that document's engagement, and waits there.
+  const [lostEdits, setLostEdits] = useState<(WorkspaceProblem & { engagementId: string })[]>([]);
+  const addLostEdit = useCallback(
+    (lost: WorkspaceProblem & { engagementId: string }) =>
+      setLostEdits((cur) => [...cur.filter((l) => l.title !== lost.title || l.engagementId !== lost.engagementId), lost]),
+    []
+  );
   const verification = useVerificationStore(
     persisted?.examinations ?? (dataMode === "fixture" ? seedExaminations : {}),
     persisted?.findings ?? [],
@@ -623,6 +628,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const [facilitiesNotSaved, setFacilitiesNotSaved] = useState<Record<string, string>>({});
   /** The last Setup save that failed, kept so Retry sends it again. */
   const failedSave = useRef<EngagementConfig | null>(null);
+  /** A Setup save that failed after its engagement was left: said, and kept for Retry, when it is opened again. */
+  const failedAfterLeaving = useRef(new Map<string, { config: EngagementConfig; save: Omit<SetupSaveInfo, "onSaveNow"> }>());
   /** The server's last answer for each engagement (GET or PATCH): a save sends its complete `settings` back. */
   const lastAnswer = useRef(new Map<string, BackendEngagement>());
   /** The server refused a Setup save with 403: this user can read Setup but not change it. */
@@ -742,6 +749,12 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   }, [engagement.signedInLogin, engagement.signedInName, user, dataMode]);
   // The engagement that is open now, for answers that arrive after the user switched (they are dropped).
   const stillOpen = useOpenEngagement(engagement.engagementId);
+  const keepMethodologyActivity = useCallback(
+    (entries: MethodologyLogEntry[]) => {
+      if (stillOpen(engagement.engagementId)) setMethodologyActivity(entries);
+    },
+    [stillOpen, engagement.engagementId]
+  );
 
   function runSampleUpload() {
     if (evidenceItems.some((i) => i.documentId === DEMO_INVOICE_ID)) {
@@ -836,9 +849,11 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       .then(() => listEngagements())
       .then((items) => {
         setEngagements(items);
+        if (!stillOpen("")) return; // one was opened from the list meanwhile
         const picked =
           items.find((item) => item.id === history.requestedEngagement) ?? pickEngagement(items);
         if (picked) {
+          stillOpen.markOpen(picked.id);
           setEngagement(engagementFromBackend(picked));
           rememberEngagement(picked.id);
         }
@@ -855,6 +870,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     nextContainerState?: ContainerState,
     engagementId: string = engagement.engagementId
   ) {
+    if (!stillOpen(engagementId)) return; // asked for by something of an engagement since left
     // No engagement configured yet → nothing to fetch; show the empty state.
     if (!engagementId) {
       setEvidenceItems([]);
@@ -867,12 +883,13 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     setAutoReadNudge((n) => n + 1);
     try {
       const workspace = await listWorkspaceEvidence(engagementId);
+      if (!stillOpen(engagementId)) return;
       setEvidenceItems(workspace.evidence);
       setWorkspaceFields(workspace.fields);
       setReviewValues(reviewValuesFromFields(workspace.fields, workspace.evidence));
       setDemoState(nextContainerState ?? (workspace.evidence.length === 0 ? "empty_nothing_yet" : "populated"));
     } catch (error) {
-      if (handleSessionEnded(error)) return;
+      if (handleSessionEnded(error) || !stillOpen(engagementId)) return;
       setBackendError({ title: "Couldn't load the evidence", message: loadFailure(error) });
       setDemoState("error_degraded");
     }
@@ -943,6 +960,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       if (patch.stage === "failed") batch.notRead.push(`${name}: ${patch.error}`);
     }
     void refreshBackendWorkspace("populated").then(() => {
+      if (!stillOpen(engagement.engagementId)) return;
       if (problem) setBackendError(problem);
       else showUploadProblems(batch);
     });
@@ -969,25 +987,61 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
 
   function selectEngagement(id: string) {
     const row = engagements?.find((item) => item.id === id);
-    if (!row) return;
+    if (!row || stillOpen(row.id)) return; // the open one picked again: it stays as it is
     stillOpen.markOpen(row.id); // answers for the engagement just left are stale from this moment
     leaveEngagement();
     setEngagement(engagementFromBackend(row));
-    setEvidenceEvents([]);
-    setEvidenceFacility(null);
-    setEvidenceTab("supporting");
-    setPlacements(null);
-    setPlacementsError(null);
-    setEvidenceTreeOpen(null);
     rememberEngagement(row.id);
-    setSetupSave({ state: "idle", savedAt: null, problems: {}, message: null });
-    failedSave.current = null;
-    // Nothing of the engagement just left may show while the new one loads.
+    clearLeftEngagement("loading");
+    const failed = failedAfterLeaving.current.get(row.id);
+    if (failed) {
+      failedAfterLeaving.current.delete(row.id);
+      setEngagement(failed.config);
+      setSetupSave(failed.save);
+      failedSave.current = failed.config; // what was typed stays on the page
+    }
+    void refreshBackendWorkspace(undefined, row.id);
+  }
+
+  /** Another engagement opens (or none): nothing of the one just left may show, whether the new one's answers come,
+   *  are slow or fail. Its findings, examinations, document decisions and requests are `useWorkpaperSync`'s to clear,
+   *  because it also keeps what was not saved. What is held per engagement or per document stays. */
+  function clearLeftEngagement(next: ContainerState) {
     setEvidenceItems([]);
     setWorkspaceFields([]);
     setReviewValues([]);
-    setDemoState("loading");
-    void refreshBackendWorkspace(undefined, row.id);
+    setDemoState(next);
+    setBackendError(null);
+    setEvidenceEvents([]);
+    setEvidenceFacility(null);
+    setEvidenceFilter(null);
+    setEvidenceTab("supporting");
+    setEvidenceTreeOpen(null);
+    setPlacements(null);
+    setPlacementsError(null);
+    setDocumentLines(new Map());
+    setSummaryRecords(null);
+    setValueTotals(null);
+    setRequestRows(null);
+    setArrivals(null);
+    setQualityChecks(undefined);
+    setOfferedFacilities(undefined);
+    setDocumentOrders({});
+    setNoteCounts(new Map());
+    setSignoffStates(new Map());
+    setSignoffsReadFor(null);
+    setSignoffsArchived(false);
+    setAwaitingReview(0);
+    setMethodologyActivity([]);
+    setRequestDraft(null);
+    setRequestFor(null);
+    setSetupSave({ state: "idle", savedAt: null, problems: {}, message: null });
+    failedSave.current = null;
+    setUploadTasks([]);
+    setUploadSummary([]);
+    setUploadNotice(null);
+    setUploadBatchId(null);
+    setBatchCreateFailed(false);
   }
 
   async function createAndSelectEngagement(name: string) {
@@ -997,10 +1051,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       stillOpen.markOpen(row.id);
       leaveEngagement();
       setEngagement(engagementFromBackend(row));
-      setEvidenceEvents([]);
       rememberEngagement(row.id);
-      setSetupSave({ state: "idle", savedAt: null, problems: {}, message: null });
-      failedSave.current = null;
+      clearLeftEngagement("loading");
       await refreshBackendWorkspace(undefined, row.id);
     } catch (error) {
       if (handleSessionEnded(error)) return;
@@ -1093,17 +1145,26 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     // Nothing differs from the server's last answer: no request (it would only log a Setup change that changed nothing).
     const last = lastAnswer.current.get(config.engagementId);
     const carriesFacilities = facilitiesEdited(payload, last?.settings ?? {});
+    // The save line is the open engagement's: one that was left says nothing on it, and its failure waits for it.
+    const say = (next: Parameters<typeof setSetupSave>[0], failed: EngagementConfig | null) => {
+      if (!stillOpen(config.engagementId)) return;
+      failedSave.current = failed;
+      setSetupSave(next);
+    };
+    const sayFailed = (save: Omit<SetupSaveInfo, "onSaveNow">, retry: boolean) => {
+      if (!stillOpen(config.engagementId) && !leftSaves.current.has(config.engagementId)) failedAfterLeaving.current.set(config.engagementId, { config, save });
+      say(save, retry ? config : null);
+    };
     if (last && setupSaveChangesNothing(payload, last)) {
-      failedSave.current = null;
-      setSetupSave((current) => ({ ...current, state: current.savedAt ? "saved" : "idle", problems, message: null, error: null }));
+      say((current) => ({ ...current, state: current.savedAt ? "saved" : "idle", problems, message: null, error: null }), null);
       return;
     }
-    setSetupSave((current) => ({ ...current, state: "saving", problems, message: null, error: null }));
+    say((current) => ({ ...current, state: "saving", problems, message: null, error: null }), failedSave.current);
     if (carriesFacilities) sayFacilitiesNotSaved(config.engagementId, null);
     savesInFlight.current += 1;
     try {
       const answer = await saveEngagement(payload, last);
-      failedSave.current = null;
+      if (stillOpen(config.engagementId)) failedSave.current = null;
       // The facility list changed meanwhile: the page takes it, and says this page's changes were not saved.
       const facilities = takeAnswer(answer, config, carriesFacilities);
       const row = lastAnswer.current.get(answer.id) ?? answer;
@@ -1117,8 +1178,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       }
       const left = leftSaves.current.get(row.id);
       if (left) leftSaves.current.set(row.id, adoptSavedEntries(left, row));
-      // Saved at the server's time for this save. While another save is still on its way, the page keeps saying Saving.
-      if (savesInFlight.current === 1) setSetupSave({ state: "saved", savedAt: serverSavedAt(row.id) ?? new Date(), problems, message: null });
+      // Saved at the server's time for this save. An engagement has one save on its way at a time; another one's is not said here.
+      if (stillOpen(row.id)) setSetupSave({ state: "saved", savedAt: serverSavedAt(row.id) ?? new Date(), problems, message: null });
       if (facilities.notSaved) sayFacilitiesNotSaved(row.id, facilities.notSaved);
     } catch (error) {
       if (handleSessionEnded(error)) return;
@@ -1130,29 +1191,33 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       // again, so there is no Retry: the next edit saves.
       const refused = setupSaveError(error);
       if (refused) {
-        failedSave.current = null;
         const section = refused.place === "contacts" || refused.place === "team" ? refused.place : null;
-        setSetupSave({
-          state: "error",
-          savedAt: null,
-          problems: section ? { [section]: refused.message } : {},
-          message: refused.message,
-          error: refused,
-          canRetry: false,
-        });
+        sayFailed(
+          {
+            state: "error",
+            savedAt: null,
+            problems: section ? { [section]: refused.message } : {},
+            message: refused.message,
+            error: refused,
+            canRetry: false,
+          },
+          false
+        );
         return;
       }
       if (error instanceof ApiError && error.status === 403) setSetupForbidden(true);
-      failedSave.current = config;
-      setSetupSave({
-        state: "error",
-        savedAt: null,
-        problems: {},
-        message:
-          error instanceof ApiError && error.status === 403
-            ? "Your role can view this engagement but not change it."
-            : userFacingApiError(error),
-      });
+      sayFailed(
+        {
+          state: "error",
+          savedAt: null,
+          problems: {},
+          message:
+            error instanceof ApiError && error.status === 403
+              ? "Your role can view this engagement but not change it."
+              : userFacingApiError(error),
+        },
+        true
+      );
     } finally {
       savesInFlight.current -= 1;
     }
@@ -1267,8 +1332,9 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     saveTimer.current = null;
     lastAnswer.current.delete(engagementId);
     setEngagements((current) => (current ?? []).filter((item) => item.id !== engagementId));
+    stillOpen.markOpen("");
     setEngagement(EMPTY_ENGAGEMENT);
-    setSetupSave({ state: "idle", savedAt: null, problems: {}, message: null });
+    clearLeftEngagement("empty_nothing_yet");
     setActiveView({ name: "setup" });
     setBackendError({
       title: "Engagement not found",
@@ -1499,6 +1565,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   }
 
   function changeEngagement(requested: EngagementConfig) {
+    if (!stillOpen(requested.engagementId)) return; // an answer a page of an engagement since left was waiting for
     const next = dataMode === "fixture" ? withDemoGroupIds(requested, demoEngagement()) : requested;
     setEngagement(next);
     if (dataMode === "fixture") setDemoEngagement(next);
@@ -1822,6 +1889,9 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       showOnRow({ typeId, typeName, status: "reading" });
       keep("pending");
     }
+    const say = (message: string) => {
+      if (stillOpen(engagementId)) setBackendError({ title, message });
+    };
     const failed = (message: string) => {
       if (typeName) showOnRow({ typeId, typeName, status: "failed", message });
       keep("failed", message);
@@ -1836,7 +1906,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       await refreshBackendWorkspace("populated");
       if (run.status === "failed") {
         failed(readFailureMessage(run));
-        setBackendError({ title, message: readFailureMessage(run) });
+        say(readFailureMessage(run));
       } else {
         showOnRow(null);
         keep("done");
@@ -1844,7 +1914,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     } catch (error) {
       if (handleSessionEnded(error)) return;
       failed(userFacingApiError(error));
-      setBackendError({ title, message: userFacingApiError(error) });
+      say(userFacingApiError(error));
     }
   }
 
@@ -1967,14 +2037,16 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     setUnpackNote("Looking through what you added…");
     let expanded;
     try {
-      expanded = await expandUploads(pick, { signal: controller.signal, onProgress: setUnpackNote });
+      expanded = await expandUploads(pick, { signal: controller.signal, onProgress: (note) => stillOpen(engagementId) && setUnpackNote(note) });
     } catch {
+      if (!stillOpen(engagementId)) return; // leaving it stopped this upload
       setUnpackNote(null);
       setIsUploading(false);
       uploadRunning.current = false;
       setBackendError({ title: "Couldn't upload", message: "Couldn't look through what you added. Try again." });
       return;
     }
+    if (!stillOpen(engagementId)) return;
     setUnpackNote(null);
     if (controller.signal.aborted) {
       setIsUploading(false);
@@ -2011,14 +2083,14 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     if (waiting.length > 1) {
       try {
         batchId = await createDocumentBatch(engagement.engagementId);
-        setUploadBatchId(batchId);
+        if (stillOpen(engagementId)) setUploadBatchId(batchId);
       } catch (error) {
         if (handleSessionEnded(error)) {
           setIsUploading(false);
           uploadRunning.current = false;
           return;
         }
-        setBatchCreateFailed(true);
+        if (stillOpen(engagementId)) setBatchCreateFailed(true);
       }
     }
     uploadBatchRef.current = batchId;
@@ -2035,6 +2107,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       return;
     }
     if (sent) await refreshBackendWorkspace("populated");
+    if (!stillOpen(engagementId)) return;
     showUploadProblems(batch);
     setIsUploading(false);
     uploadRunning.current = false;
@@ -2077,11 +2150,11 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         return;
       }
       await refreshBackendWorkspace("populated");
-      if (run.status === "failed") setBackendError({ title, message: readFailureMessage(run) });
+      if (run.status === "failed" && stillOpen(engagement.engagementId)) setBackendError({ title, message: readFailureMessage(run) });
     } catch (error) {
       if (handleSessionEnded(error)) return;
       await refreshBackendWorkspace();
-      setBackendError({ title, message: userFacingApiError(error) });
+      if (stillOpen(engagement.engagementId)) setBackendError({ title, message: userFacingApiError(error) });
     }
   }
 
@@ -2441,16 +2514,17 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       signoffsArchived || engagementArchived ? "archived" : signoffsForbidden || (dataMode === "backend" && user?.role === "provider_admin") ? "staff" : null,
     post: (target, action, role) => postSignoff(engagement.engagementId, target, action, null, role),
     onState: (state) => {
+      if (!stillOpen(engagement.engagementId)) return;
       setSignoffStates((cur) => new Map(cur).set(signoffKey(state), state));
       if (dataMode === "fixture") setDemoSignoffsCopy(demoSignoffsSnapshot());
     },
     refresh: () => setSignoffsNudge((n) => n + 1),
-    onArchived: () => setSignoffsArchived(true),
+    onArchived: () => stillOpen(engagement.engagementId) && setSignoffsArchived(true),
     onEngagementGone: () => engagementGone(engagement.engagementId),
     onForbidden: () => setSignoffsForbidden(true),
   };
 
-  const lostEditBanner = lostEdits.map((lostEdit) => (
+  const lostEditBanner = lostEdits.filter((l) => l.engagementId === engagement.engagementId).map((lostEdit) => (
     <div className="s1-system-banner" role="alert" key={lostEdit.title}>
       <strong>{lostEdit.title}</strong>
       <span>{lostEdit.message} </span>
@@ -2478,7 +2552,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       return previous === undefined ? undefined : { previous: open(previous), next: open(next) };
     };
     const fileName = item?.filename ?? "the document";
-    const left: Left = (what, why = "") => addLostEdit(AFTER_LEAVING[what](fileName, why));
+    const left: Left = (what, why = "") => addLostEdit({ ...AFTER_LEAVING[what](fileName, why), engagementId: engagement.engagementId });
 
     const correctValue = (value: ReviewValue, next: { value: string; unit: string }, reason: string | undefined, isOpen: () => boolean) =>
       saveDecision({
@@ -2873,6 +2947,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         }
       >
         {activeView.name === "extraction" ? null : lostEditBanner}
+        {/* What a screen read, or has open, is one engagement's. Setup holds the engagement list and keeps its place. */}
+        <Fragment key={shownView.name === "setup" ? "setup" : engagement.engagementId}>
         {(waitsForWorkspace || (shownView.name === "methodology" && !engagement.engagementId)) && workspaceStatus !== "ready" ? (
           <WorkspaceStateGate status={workspaceStatus} problem={backendError} onRetry={retryWorkspace} />
         ) : shownView.name === "dashboard" ? (
@@ -2966,7 +3042,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             engagementId={engagement.engagementId}
             onOpenDocument={(documentId, at, place) => openExtraction(documentId, undefined, at, undefined, place)}
             onError={handleSessionEnded}
-            onActivity={setMethodologyActivity}
+            onActivity={keepMethodologyActivity}
             facilities={{
               engagement,
               onChange: changeEngagement,
@@ -3105,6 +3181,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         ) : (
           <GlossaryPage onBack={() => goBack(shownView.name === "glossary" ? shownView.previous : { name: "dashboard" })} />
         )}
+        </Fragment>
         {uploadOpen ? (
           <UploadDialog
             setupWarning={uploadSetupWarning}
@@ -3135,6 +3212,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         ) : null}
         {activityOpen ? (
           <ActivityDrawer
+            key={engagement.engagementId}
             api={activityApi}
             onClose={() => setActivityOpen(false)}
             onEngagementGone={() => {
