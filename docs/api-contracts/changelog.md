@@ -6,11 +6,12 @@ No migration, no new route, field or screen text. Calculation rules version `202
 
 - A UK (imperial) gallon is never counted as a US gallon. A figure already accepted with such a unit counts nothing: it is listed under `needs_input` (unit not usable) and under `awaiting_review` (`activity_unit`).
 - A fuel table of the file that was not read no longer goes unsaid: what was read is kept, every quantity is flagged `period_rows_not_read`, and a note names the rows.
-- A document that calls itself natural gas usage, supply, an invoice, a bill or a statement, with a gas or MMBtu quantity, and no electricity, steam, water, emissions or vehicle word, is typed stationary fuel when no other type met its threshold.
-- A "Ship date" column is a line's date. A cylinder named in a table's lines makes "Weight" the quantity and "Qty" the count.
-- Evidence tree: a record whose fuel only Sustentra's AI read is shown on the fuel line where all the document's other fuel records are, when it suggests that fuel. It is still not accepted and counts nowhere until it is.
+- A document that calls itself natural gas usage, supply, an invoice, a bill or a statement, with a gas or MMBtu quantity, and no electricity, steam, water, emissions or vehicle word, is typed stationary fuel when no other type met its threshold. Where that rule alone makes the type, it stays `low_confidence` with review required. Quote, contract, agreement, budget, forecast, vented, flared, sold, produced, feedstock, hydrogen, landlord and survey words leave it out.
+- A "Ship date" column is a line's date. It is used only where the table has no delivery or other date column. A cylinder named in a table's lines makes "Weight" the quantity and "Qty" the count, only where the weight can be the row's total. Where it may be one cylinder's or a loaded pallet's weight, the figure read before is kept and flagged `unit_ambiguous`.
+- Evidence tree: a record whose fuel only Sustentra's AI read is shown on the fuel line where all the document's other fuel records are, when it suggests that fuel, or where a person moved those records. Display only: filing, saved moves and counting are unchanged. It is still not accepted and counts nowhere until it is.
 - Where a PDF table's first line was read from its column heading, the further lines are flagged `period_rows_not_read` too.
 - Rows after a month with nothing entered are found by the second reading, so they wait for a person.
+- Fuel columns that each name their fuel keep it, whichever of them the title names. A quarter row after a blank month no longer stops the reading.
 - A bare "ton" stays a short ton. Where the document says its own weights are metric, it is also flagged `unit_ambiguous`. A figure that itself says "tons (metric)" has its unit left empty in that case.
 - A "Dry" column beside an "As received" one is not added to it. Metallurgical, foundry and coke-oven coke are left with no fuel.
 

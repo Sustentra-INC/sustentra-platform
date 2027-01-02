@@ -85,7 +85,12 @@ NOT_A_GENERATOR_LOG_RE = re.compile(r"\b(?:welders?|boats?|vessels?|ships?|tugs?
 NATURAL_GAS_QUANTITY_RE = re.compile(
     r"\d[\d,.]*\s*(?:therms|ccf|mcf|dekatherms|dth|mmbtu)\b|\((?:therms?|ccf|mcf|dth|mmbtu)\)")
 NATURAL_GAS_DOCUMENT_RE = re.compile(r"\bnatural gas (?:usage|use|consumption|supply|invoice|bill|statement)\b")
-NOT_GAS_SUPPLY_RE = re.compile(r"\bsteam\b|\bchilled water\b|\bhot water\b|\bco[2\u2082]\b|\bco2e\b|\bemissions?\b")
+NOT_GAS_SUPPLY_RE = re.compile(
+    r"\bsteam\b|\bchilled water\b|\bhot water\b|\bco[2\u2082]\b|\bco2e\b|\bemissions?\b|"
+    r"\bquot(?:es?|ed|ation)\b|\bcontract(?:s|ed|ual)?\b|\bagreements?\b|\bbudget(?:s|ed)?\b|\bforecast(?:s|ed)?\b|"
+    r"\bvent(?:ed|ing)\b|\bflar(?:e|es|ed|ing)\b|\bsold\b|\bproduced\b|\bfeedstock\b|\bhydrogen\b|\blandlord\b|"
+    r"\bsurveys?\b")
+GAS_SUPPLY_CUE = "cue: natural gas quantity, no electricity or vehicle words"
 CUE_BONUS = 0.3
 # A company's own GHG inventory summary: a title that names it, Scope 1 and Scope 2 totals, a tonnes-CO2e unit
 # (with or without the subscript) and a reporting year. Together they are a summary document (Block 1), whatever
@@ -294,6 +299,11 @@ class ClassificationService:
                     review_required = False
 
             primary = selected_candidates[0]
+            if primary.get("rule_only") and status == "classified":
+                status, review_required = "low_confidence", True
+                notes = "Best candidate confidence did not meet variant threshold."
+            for candidate in scored_candidates:
+                candidate.pop("rule_only", None)
             if MAY_BE_REPORT in str(primary.get("reason") or ""):
                 review_required = True
                 notes = f"The document {MAY_BE_REPORT}."
@@ -455,6 +465,12 @@ class ClassificationService:
                     "review_required": True,
                 }
                 candidates.append(target)
+            # the natural gas cue alone carries it over its threshold: the type still asks a person to check it
+            if type_id == STATIONARY_TYPE and fuel_log_label == GAS_SUPPLY_CUE:
+                other = (has_gas_quantity and bool(CHARGE_RE.search(search_text))) or bool(stationary_site_use)
+                without = target["confidence"] + CUE_BONUS * (int(other) + int(bool(stationary_site_use)))
+                if without < target["threshold"]:
+                    target["rule_only"] = True
             target["matched_signals"]["key_phrases"].append(label)
             target["confidence"] = round(min(target["confidence"] + CUE_BONUS, 1.0), 4)
             if type_id == STATIONARY_TYPE and (stationary_site_use or fuel_log_label):
@@ -612,7 +628,7 @@ class ClassificationService:
         if (NATURAL_GAS_DOCUMENT_RE.search(search_text) and NATURAL_GAS_QUANTITY_RE.search(search_text)
                 and not ROAD_FUEL_RE.search(search_text) and not WATER_WORD_RE.search(search_text)
                 and not NOT_GAS_SUPPLY_RE.search(search_text)):
-            return "cue: natural gas quantity, no electricity or vehicle words"
+            return GAS_SUPPLY_CUE
         if DELIVERY_TICKET_LOG_RE.search(search_text) and not TICKET_EQUIPMENT_RE.search(search_text):
             return "cue: fuel delivery ticket log (tickets with gallons, no vehicle)"
         return None

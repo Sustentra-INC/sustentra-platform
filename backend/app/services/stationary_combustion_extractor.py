@@ -603,6 +603,7 @@ _END_HEADERS = ("to", "end", "current read date", "pres read date", "end date", 
 _RANGE_HEADERS = ("service period", "period", "billing period", "service dates")
 _DATE_HEADERS = ("date", "delivery date", "read date", "invoice date", "date posted", "posting date",
                  "transaction date", "date delivered", "ship date", "date shipped")
+_SHIP_DATE_HEADERS = ("ship date", "date shipped")
 # A usage table ends at its summary row: "Total", or a yearly roll-up such as "Annual quantity" /
 # "Year to date", which would double count the rows above it if read as one more record.
 _QUANTITY_WORDS = ("usage", "consumption", "consumed", "delivered", "billed", "used", "issued", "dispensed",
@@ -893,6 +894,7 @@ class UsageRecord:
     doc_unit: str | None = None  # its unit came from a unit line of the sheet or page: "applied", or "not_fit" (none taken)
     estimated: bool = False  # a table whose quantity header says estimate(d): read, flagged
     fuel_column_missing: bool = False  # side-by-side fuel columns and none names this row's fuel: today's pick, flagged
+    weight_unsure: bool = False  # a cylinder table whose weight may not be the row's total (``_check_weights``)
     summed_tou: bool = False  # its quantity is the sum of on-peak/off-peak columns (no total column): flagged
     planned: bool = False  # a 3+ column table whose quantity header says budget/ordered/planned/forecast: read, flagged
     header_unit_not_fit: bool = False  # its own unit (column header or cell) cannot be this fuel's: flagged, not changed
@@ -1418,6 +1420,13 @@ def _weighs(header: str) -> bool:
             or (unit is not None and fuel_units.dimension_of(unit) == fuel_units.MASS))
 
 
+# a weight that is not a row's fuel total: of one item, of a pallet, with the containers, or no weight of fuel at all
+_NOT_A_TOTAL_WEIGHT = re.compile(
+    r"\b(?:gross|tare|empty|full|size|capacity|tank|price|cost|rate|per|shipping|each|ea|unit|pallets?)\b|\$|/")
+_WEIGHT_IN_A_NAME = re.compile(r"(\d+(?:\.\d+)?)\s*-?\s*(?:lbs?\b|kg\b|pounds?\b|#)", re.I)
+_CYLINDER_WORD = re.compile(r"(?<!\bno )\b(?:cylinders?|bottles?|pallets?)\b(?! (?:are )?not\b)")
+# the usual sizes of one cylinder, in pounds: a "weight" of exactly one of these beside a count above 1 may be one's own
+_CYLINDER_SIZES = (14.1, 16.4, 20.0, 30.0, 33.0, 33.5, 40.0, 43.0, 43.5, 100.0, 420.0)
 _WHOSE = r"(?:driver|operator|truck|tanker|trailer|tank|vehicle|pump)(?:\s*(?:no\.?|number|id))?\s*[#:.\-]?"
 _WHOSE_LABEL_RE = re.compile(rf"\s*{_WHOSE}\s*", re.I)
 _WHOSE_NUMBER_RE = re.compile(rf"\s*{_WHOSE}\s*\d+\s*", re.I)
@@ -4731,6 +4740,8 @@ class StationaryCombustionExtractor:
                 continue
             if text.strip(" :#") == "net" and not weighed and any(_MONEY_COLUMN_RE.search(t) for t in texts):
                 continue  # "Net | VAT | Gross": money
+            if text.strip(" :#") in self.DATE_HEADERS:
+                continue  # "Date delivered" holds dates, whatever "delivered" says
             score = self._quantity_header_score(text)
             if score > 0:
                 scores.append((score, index))
@@ -4754,6 +4765,7 @@ class StationaryCombustionExtractor:
                                         and self._two_column_header_is_usage(texts, scores)):
             return None  # two columns are only read from a spreadsheet (or a CSV file), where a table is a block of columns
         columns: dict[str, int] = {"quantity": max(scores)[1]}
+        columns["picked"] = columns["quantity"]  # the column its heading alone picks (``_check_weights``)
         if sum_tou:
             columns["tou_sum"] = 1
         # "Quantity | Unit" is a real quantity (a vehicle log may take "Unit" for a unit number, so the word counts too)
@@ -4801,10 +4813,15 @@ class StationaryCombustionExtractor:
                 columns["start"] = index
             elif "end" not in columns and spaced in _END_HEADERS:
                 columns["end"] = index
-            elif "date" not in columns and bare in self.DATE_HEADERS:
+            elif "date" not in columns and bare in self.DATE_HEADERS and bare not in _SHIP_DATE_HEADERS:
                 columns["date"] = index
             if "meter" not in columns and _METER_HEADER.fullmatch(bare):
                 columns["meter"] = index  # the row's own meter number, for a bill of several meters
+        if "date" not in columns:  # a ship date dates the row only when the table has no delivery or other date
+            shipped = next((i for i, t in enumerate(texts) if i not in columns.values()
+                            and t.strip(" :#") in _SHIP_DATE_HEADERS and t.strip(" :#") in self.DATE_HEADERS), None)
+            if shipped is not None:
+                columns["date"] = shipped
         # "Month | Therms" or "Month | Therms | Targeted reduction therms": the one column left besides the quantity (a column that
         # is never usage - a target, a budget, a plan, a variance - does not count) names the period of each line
         days_header = re.compile(r"(?:(?:billing|service|no\.? of|number of) )?days(?: in (?:period|cycle))?")
@@ -4827,8 +4844,10 @@ class StationaryCombustionExtractor:
     def _weight_columns(self, texts: list[str], counts: set[int]) -> list[int]:
         """The columns of fuel weights: never a cylinder's size, nor a gross, tare, empty or full weight."""
 
-        return [i for i, t in enumerate(texts) if i not in counts and _weighs(t) and not self._not_usage(t)
-                and not re.search(r"\b(?:gross|tare|empty|full|size|capacity|tank|price|cost|rate|per|shipping)\b|\$|/", t)]
+        found = [i for i, t in enumerate(texts) if i not in counts and _weighs(t) and not self._not_usage(t)
+                 and not _NOT_A_TOTAL_WEIGHT.search(t)]
+        totals = [i for i in found if re.search(r"\btotal\b", texts[i])]  # "Weight (lb) | Total (lb)": the total
+        return totals if len(found) > 1 and len(totals) == 1 else found
 
     def _two_column_header_is_usage(self, texts: list[str], scores: list[tuple[int, int]]) -> bool:
         """On a spreadsheet, a two-column table is usage only when one column is plainly a quantity (its header names a unit or a
@@ -4967,6 +4986,7 @@ class StationaryCombustionExtractor:
 
     def _table_records(self, rows: Sequence[Row], header_row: Row, columns: dict[str, int]) -> list[UsageRecord]:
         records = self._table_records_core(rows, header_row, columns)
+        records = self._check_weights(rows, header_row, columns, records)
         # Side-by-side quantity columns that name different fuel families ("Diesel gallons | Propane gallons"): each row
         # reads the column that names its own fuel family. A row whose family no column names keeps today's pick and is
         # flagged. Never a skipped row. One quantity column that names a fuel is read for every row, whatever its fuel.
@@ -4994,6 +5014,52 @@ class StationaryCombustionExtractor:
                         rows, header_row, {**columns, "quantity": target}) if r.quantity.row is not None}
                 result.append(alternatives[target].get(record.quantity.row.index, record))
         return result
+
+    _weight_rows: frozenset[int] = frozenset()  # the rows ``_check_weights`` would not take a weight for
+
+    def _check_weights(self, rows: Sequence[Row], header_row: Row, columns: dict[str, int],
+                       records: list[UsageRecord]) -> list[UsageRecord]:
+        """A table of cylinders with a count and a weight column: the weight is the fuel only where it can be the row's
+        total. A weight of one cylinder or of a pallet, or one that may be, is not taken for the total: the column the
+        heading alone picks is read, with no ship date, as before either was known, and its rows are flagged for a
+        person (``_weight_rows``, which also marks them when another read of the table wins). Nothing is multiplied."""
+
+        texts = [_norm(c.text) for c in header_row.cells]
+        counts = [i for i, t in enumerate(texts) if _counts_cylinders(t) or t.strip(" :#") in ("quantity", "qty")]
+        weights = [i for i, t in enumerate(texts) if i not in counts and _weighs(t)]
+        table = [*rows[: header_row.index + 1],
+                 *(r for r in rows[header_row.index + 1:] if len(r.cells) == len(header_row.cells))]
+        if not counts or not weights or not any(_CYLINDER_WORD.search(_norm(c.text)) for r in table for c in r.cells):
+            return records
+        chosen = columns["quantity"]
+        unsure = chosen not in weights or bool(_NOT_A_TOTAL_WEIGHT.search(texts[chosen]))
+        seen: list[tuple[float, float]] = []  # (how many, weight) of each row
+        for record in records if not unsure else []:
+            row, figure = record.quantity.row, parse_number(record.quantity.raw, quantity=True)
+            if row is None or figure is None:
+                continue
+            cells = self._assign_columns(row, header_row.cells)
+            cell = cells.get(counts[0])
+            count = parse_number(cell.text, quantity=True) if cell is not None else None
+            if count is None or count[0] <= 1:
+                continue
+            seen.append((count[0], figure[0]))
+            named = [float(m) for i, c in cells.items() if i != chosen for m in _WEIGHT_IN_A_NAME.findall(c.text)]
+            unsure = unsure or (figure[0] in named or figure[0] in _CYLINDER_SIZES or figure[0] < count[0]
+                                or any(re.search(r"\bpallets?\b", _norm(c.text)) for c in row.cells))
+        # one weight on every row, whatever the count
+        unsure = unsure or (len({w for _, w in seen}) == 1 and len({n for n, _ in seen}) > 1)
+        if not unsure:
+            return records
+        kept = {**columns, "quantity": columns.get("picked", chosen)}
+        if "date" in kept and texts[kept["date"]].strip(" :#") in _SHIP_DATE_HEADERS:
+            del kept["date"]
+        if kept != columns:
+            records = self._table_records_core(rows, header_row, kept)
+        for record in records:
+            record.weight_unsure = True
+        self._weight_rows = self._weight_rows | {r.quantity.row.index for r in records if r.quantity.row is not None}
+        return records
 
     def _dated_rows_follow(self, rows: Sequence[Row], position: int, header_cells: Sequence[Cell],
                            columns: dict[str, int], looked: dict[int, tuple[int, int]]) -> bool:
@@ -5292,7 +5358,7 @@ class StationaryCombustionExtractor:
                 continue
             if assigned and _no_figure(assigned.get(columns["quantity"])):
                 self._more_to_read = True
-            quarter_label = " ".join(assigned[0].text.split()) if self._reads_on and 0 in assigned else ""
+            quarter_label = " ".join(assigned[0].text.split()) if 0 in assigned else ""
             quarter_between = bool(self._QUARTER_LABEL.match(quarter_label) or QUARTER_TOTAL_RE.match(quarter_label))
             # A month with nothing entered never ends the table for the second reading: what it finds after it waits for
             # a person, so a total accepted before keeps its figure.
@@ -5304,10 +5370,10 @@ class StationaryCombustionExtractor:
             # a month's name in the date column is the month, not a day: the row's other dates say when it was
             dated_by = ({k: v for k, v in columns.items() if not (k == "date" and v == 0)}
                         if month_first and "start" in columns else columns)
-            if (passed_blank and not quarter_between and not blank_month
+            if (passed_blank and not blank_month and not (quarter_between and self._reads_on)
                     and ((self._same_shape(shape, assigned, dated_by, document_year) is None
                           and not (month_first and "start" not in columns and _is_filled_like(shape, assigned)))
-                         or (month_table and not (month_first or parse_date(row.cells[0].text))))):
+                         or (month_table and not (quarter_between or month_first or parse_date(row.cells[0].text))))):
                 break  # past a row with no quantity, only a row like the ones before it is read
             if blank_month:
                 passed_blank = True  # what follows must have the table's shape: no fee, budget, other year or other table
@@ -5796,6 +5862,7 @@ class StationaryCombustionExtractor:
             self._hold_message = ("A column of the table is fuel for a forklift or a fleet (mobile combustion), and it is not clear "
                                   "which column holds stationary fuel, so nothing was read. Check the document.")
             return []
+        self._weight_rows = frozenset()
         records = self._usage_table_records(rows) or self._labeled_quantity_records(rows)
         if not records and self._reads_period_rows(rows):
             records = self._period_rows_records(rows)
@@ -5810,7 +5877,10 @@ class StationaryCombustionExtractor:
         if laid_out and (not records or (len(laid_out) > len(records) and any(r.layout_wide for r in laid_out))
                          or (len(laid_out) == len(records) and not any(r.start or r.end for r in records)
                              and all(r.start for r in laid_out))):  # the same lines, and only the layout read dates them
-            return self._finish_records(laid_out, rows)
+            records = laid_out
+        for record in records:  # a row of a cylinder table whose weight may not be its total, however it was read
+            if record.quantity.row is not None and record.quantity.row.index in self._weight_rows:
+                record.weight_unsure = True
         return self._finish_records(records, rows)
 
     def _spaced_figure_printed_again(self, rows: Sequence[Row]) -> list[UsageRecord]:
@@ -6106,6 +6176,12 @@ class StationaryCombustionExtractor:
                 + [self._fuels_in(header_text)]
             # (a fuel cell of its own on the row ("Fuel oil #2" under "Diesel (gal)") is the table's own business, as before)
             own = set() if record.fuel is not None else self._fuels_in(label_text)
+            # "Petcoke use" over "Petcoke (tons) | Coal (tons)": a title that names one of the fuel columns names no
+            # other fuel for the column beside it
+            columns = [self._fuels_in(c.text) for h in head if sum(bool(c.text.strip()) for c in h.cells) > 1 for c in h.cells]
+            fuel_columns = set().union(*columns)
+            if len(fuel_columns) > 1:
+                sources = [*(f for f in sources[:-1] if not f <= fuel_columns), sources[-1]]
             sources.append(own)
             named = [f for f in sources if f]
             if any(a.isdisjoint(b) for n, a in enumerate(named) for b in named[n + 1:]):
@@ -7301,6 +7377,9 @@ class StationaryCombustionExtractor:
             if (record.fuel_column_missing and candidate.get("field_name") == "activity_quantity"
                     and FUEL_COLUMN_NOT_FOUND not in candidate["validation_flags"]):
                 candidate["validation_flags"] = [*candidate["validation_flags"], FUEL_COLUMN_NOT_FOUND]
+            if (record.weight_unsure and candidate.get("field_name") == "activity_quantity"
+                    and bill_notes.UNIT_AMBIGUOUS_FLAG not in candidate["validation_flags"]):
+                candidate["validation_flags"] = [*candidate["validation_flags"], bill_notes.UNIT_AMBIGUOUS_FLAG]
             if (record.summed_tou and candidate.get("field_name") == "activity_quantity"
                     and SUMMED_TIME_OF_USE not in candidate["validation_flags"]):
                 candidate["validation_flags"] = [*candidate["validation_flags"], SUMMED_TIME_OF_USE]
