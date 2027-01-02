@@ -19,6 +19,7 @@ import { whoActed } from "../requests/whoActed";
 import type { Ask } from "../types/requests";
 import type { ReviewValue } from "../types/review";
 import { demoTreeApi } from "./demoRequestTree";
+import { choose } from "./dropdown";
 
 // These tests cover the coverage checks themselves: run them with coverage shown (constants/features.ts).
 vi.mock("../constants/features", async (importOriginal) => ({
@@ -315,7 +316,7 @@ describe("the Add to requests window: who raised it", () => {
   it("asks who raised it without the prop, and uses the person picked", () => {
     const onAdd = vi.fn();
     render(<AddToRequestsModal target={target} engagement={engagementConfig} onCancel={vi.fn()} onAdd={onAdd} />);
-    fireEvent.change(screen.getByLabelText("Raised by"), { target: { value: "riqbal" } });
+    choose(screen.getByRole("button", { name: "Raised by" }), "riqbal");
     fireEvent.click(screen.getByRole("button", { name: "Add to requests" }));
     expect(onAdd).toHaveBeenCalledWith(expect.objectContaining({ raisedByName: "R. Iqbal", raisedByLogin: "riqbal" }));
   });

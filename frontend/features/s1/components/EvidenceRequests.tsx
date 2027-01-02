@@ -900,6 +900,8 @@ function RequestsView({
         separator: true,
       },
     ];
+    // What opens under a request starts where its title does.
+    const under = { "--reqtree-depth": depth } as React.CSSProperties;
     // The server's latest activity on the request.
     const last = row?.lastActivityAt ?? ask.raisedAt;
     // Who raised, sent, resolved or withdrew it: said once, with the date, in Last activity.
@@ -1010,7 +1012,7 @@ function RequestsView({
     ];
     if (open) {
       rows.push(
-        <tr key={`${ask.id}-thread`} className="s1-reqthread-row">
+        <tr key={`${ask.id}-thread`} className="s1-reqthread-row s1-reqtree-under" style={under}>
           <td colSpan={7}>
             <RequestThreadPanel
               ask={ask}
@@ -1039,7 +1041,7 @@ function RequestsView({
     }
     if (withdrawFor === ask.id) {
       rows.push(
-        <tr key={`${ask.id}-withdraw`} className="s1-req-subrow">
+        <tr key={`${ask.id}-withdraw`} className="s1-req-subrow s1-reqtree-under" style={under}>
           <td colSpan={7}>
             <WithdrawBox
               pending={pendingIds.includes(ask.id)}
@@ -1061,7 +1063,7 @@ function RequestsView({
     }
     if (expanded.includes(ask.id)) {
       rows.push(
-        <tr key={`${ask.id}-history`} className="s1-history-row">
+        <tr key={`${ask.id}-history`} className="s1-history-row s1-reqtree-under" style={under}>
           <td colSpan={7}>
             <AskRecord ask={ask} />
           </td>

@@ -5,6 +5,7 @@ import { useState } from "react";
 import type { EngagementConfig } from "../types";
 import type { AskOrigin, RequestType } from "../types/requests";
 import { AnchoredPopover } from "./AnchoredPopover";
+import { Dropdown } from "./Dropdown";
 import { problemText, settle, type MaybePromise } from "../requests/maybePromise";
 import type { AskDraft } from "../requests/requestsStore";
 
@@ -145,16 +146,15 @@ export function AddToRequestsModal({
         </label>
 
         {serverRecordsActor ? null : (
-          <label className="s1-req-add__field">
-            <span className="s1-field-label">Raised by</span>
-            <select className="s1-input" value={raisedBy} onChange={(e) => setRaisedBy(e.target.value)}>
-              {(team.length ? team : [signed]).map((m) => (
-                <option key={m.login} value={m.login}>
-                  {m.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          <div className="s1-req-add__field">
+            <span id="atr-raisedby" className="s1-field-label">Raised by</span>
+            <Dropdown
+              value={raisedBy}
+              onChange={setRaisedBy}
+              options={(team.length ? team : [signed]).map((m) => ({ value: m.login, label: m.name }))}
+              labelId="atr-raisedby"
+            />
+          </div>
         )}
 
         {problem ? (

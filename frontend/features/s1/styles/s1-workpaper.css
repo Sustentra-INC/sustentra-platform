@@ -1682,6 +1682,7 @@ html { font-size: 82%; }
 /* Add to requests (shared Dialog, size md): facts strip, two fields side by side, what is needed.
    Both grids fill a column at a time, so a narrow dialog stacks them on its own. */
 .s1-req-add__form { display: flex; flex-direction: column; gap: var(--sp-4); }
+.s1-req-add__row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--req-add-field-min)), 1fr)); gap: var(--sp-3); }
 .s1-req-add__field { display: flex; flex-direction: column; gap: var(--sp-1-5); min-width: 0; }
 .s1-req-add__field .s1-field-label { color: var(--ink-2); }
 .s1-textarea.s1-req-add__need { min-height: 0; font-size: var(--text-md); resize: vertical; }
@@ -3007,19 +3008,16 @@ button.s1-dash__card:hover { box-shadow: var(--shadow-card); }
   .s1-cr-rule, .s1-cr-filter { transition: none; }
 }
 .s1-cr .s1-req-row td { background: none; }
+/* PRO-168: the levels read as Supporting documents': a group on the card, its requests (the leaves) recessed with a
+   medium title. The Withdrawn chip sits on that grey, so it takes the card's white. */
+.s1-cr-reqs .s1-reqtree tr.s1-req-row:not(.is-open):not(.is-resolving) > td { background: var(--sf-sunken); }
+.s1-cr-reqs .s1-reqtree tr.s1-req-row:not(.is-open):not(.is-resolving):hover > td { background: var(--accent-softer); }
+.s1-reqtree .s1-state--withdrawn { background: var(--sf-card); }
 
 /* Requests (W-04): sub-tabs, filters and the grouped table. Visual parts are the shared ones;
    this only lays them out. */
 .s1-cr-head .s1-reqtree-titles { flex-direction: column; align-items: flex-start; gap: var(--sp-1-5); }
 .s1-reqtree-titles p { margin: 0; font-size: var(--text-md); }
-/* Review card: the count of values waiting for review, with the shared button that opens the first one. */
-.s1-cr-review {
-  display: flex; align-items: center; align-self: flex-start; gap: var(--sp-3);
-  padding: var(--sp-2-5) var(--sp-3) var(--sp-2-5) var(--sp-2-5);
-  border-radius: var(--r-card); background: var(--sf-card); box-shadow: var(--shadow-card);
-}
-.s1-cr-review__icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: var(--cr-review-icon-box); color: var(--state-open-fg); }
-.s1-cr-review__text { font-size: var(--text-md); font-weight: var(--weight-bold); color: var(--ink); }
 .s1-reqtree-head-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 .s1-reqtree-head-actions .s1-button { height: var(--input-h); padding: 0 var(--sp-4); }
 .s1-reqtree-top { display: flex; flex-direction: column; gap: var(--sp-3-5); padding: var(--sp-3-5) var(--sp-4-5); }
@@ -3032,7 +3030,8 @@ button.s1-dash__card:hover { box-shadow: var(--shadow-card); }
 .s1-cr-reqs .s1-reqtree .s1-reqtree-col--to { width: var(--req-col-to); }
 .s1-cr-reqs .s1-reqtree .s1-reqtree-col--dates { width: var(--req-col-dates); }
 .s1-reqtree-c-to { font-size: var(--text-sm); overflow-wrap: anywhere; }
-.s1-reqtree-date { display: block; font-size: var(--text-sm); }
+.s1-reqtree-c-dates { font-size: var(--text-sm); }
+.s1-reqtree-date { display: block; }
 .s1-cr-reqs .s1-reqtree .s1-reqtree-col--last { width: var(--req-col-last); }
 .s1-cr-reqs .s1-reqtree .s1-reqtree-col--actions { width: var(--req-col-actions); }
 .s1-cr-reqs .s1-reqtree :is(th, td):first-child { padding-left: var(--sp-4-5); padding-right: 0; }
@@ -3055,7 +3054,7 @@ button.s1-dash__card:hover { box-shadow: var(--shadow-card); }
 .s1-reqtree-request { display: flex; flex-direction: column; gap: var(--sp-half); min-width: 0; padding-left: var(--reqtree-indent); }
 .s1-reqtree-label > .s1-checkbox { flex: none; margin-right: var(--sp-half); }
 .s1-reqtree-label > .s1-checkbox + .s1-reqtree-request { flex: 1; padding-left: 0; }
-.s1-reqtree-title { font-size: var(--text-md); font-weight: var(--weight-strong); color: var(--ink); overflow-wrap: anywhere; }
+.s1-reqtree-title { font-size: var(--text-md); font-weight: var(--weight-medium); color: var(--ink); overflow-wrap: anywhere; }
 .s1-reqtree .s1-req-meta .s1-req-item.s1-doc-link { display: inline; font-size: var(--text-sm); font-weight: var(--weight-medium); color: var(--accent); }
 .s1-reqtree-actions { text-align: right; }
 .s1-reqtree-edit { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1-5); }
@@ -3068,7 +3067,7 @@ button.s1-dash__card:hover { box-shadow: var(--shadow-card); }
   .s1-cr-reqs .s1-reqtree { min-width: 0; }
 }
 /* Requests (W-05): the open request is a bordered card, the row as its header and the thread under it. */
-.s1-reqtree-title { padding: 0; border: 0; background: none; font: inherit; font-size: var(--text-md); font-weight: var(--weight-strong); color: var(--ink); text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.s1-reqtree-title { padding: 0; border: 0; background: none; font: inherit; font-size: var(--text-md); font-weight: var(--weight-medium); color: var(--ink); text-align: left; cursor: pointer; overflow-wrap: anywhere; }
 /* One line for the request itself; the full text is on hover and in the open thread. */
 .s1-reqtree-request > .s1-reqtree-title { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .s1-reqtree-request > .s1-req-meta { margin-top: 0; overflow-wrap: anywhere; }
@@ -3082,6 +3081,12 @@ button.s1-dash__card:hover { box-shadow: var(--shadow-card); }
 .s1-cr-reqs .s1-reqtree tr.is-open > td:last-child { box-shadow: inset calc(var(--hairline-width) * -1) 0 0 var(--accent-line); }
 .s1-cr-reqs .s1-reqtree tr.s1-reqthread-row > td { padding: 0; border-top: 0; box-shadow: inset var(--hairline-width) 0 0 var(--accent-line), inset calc(var(--hairline-width) * -1) 0 0 var(--accent-line), inset 0 calc(var(--hairline-width) * -1) 0 var(--accent-line); background: var(--sf-card); cursor: default; }
 .s1-cr-reqs .s1-reqtree tbody tr.s1-reqthread-row:hover { background: none; }
+/* PRO-168: the thread, its reply box, the withdraw box and the record sit under their request's title. The thread's own
+   blocks already pad by --sp-4-5, the withdraw box by --sp-3. */
+.s1-cr-reqs .s1-reqtree tr.s1-reqtree-under > td { --reqtree-title-x: calc(var(--req-col-handle) + (var(--reqtree-depth, 0) + 1) * var(--reqtree-indent)); padding-left: var(--reqtree-title-x); }
+.s1-cr-reqs .s1-reqtree tr.s1-reqthread-row > td { padding-left: calc(var(--reqtree-title-x) - var(--sp-4-5)); }
+.s1-cr-reqs .s1-reqtree tr.s1-req-subrow > td { padding-left: calc(var(--reqtree-title-x) - var(--sp-3)); }
+.s1-reqtree .s1-reqthread__messages { padding-left: 0; }
 .s1-reqthread { display: flex; flex-direction: column; }
 .s1-reqthread__messages { list-style: none; margin: 0; padding: var(--sp-2-5) var(--sp-2-5) var(--sp-1); display: flex; flex-direction: column; gap: var(--sp-1); }
 .s1-reqthread__msg { display: flex; gap: var(--sp-3-5); padding: var(--sp-3-5) var(--sp-4-5); border-radius: var(--r-card); }
@@ -3108,6 +3113,8 @@ button.s1-dash__card:hover { box-shadow: var(--shadow-card); }
 .s1-dd__panel.s1-filepop { width: min(var(--filepop-w), calc(100vw - var(--sp-4-5) * 2)); max-height: min(var(--filepop-max-h), calc(100vh - var(--sp-4-5) * 2)); padding: var(--sp-3-5); gap: var(--sp-3); overflow: hidden; z-index: calc(var(--z-modal) + 1); }
 /* Add to requests: a small window at its button, never taller than the screen. */
 .s1-dd__panel.s1-atr { width: min(var(--filepop-w), calc(100vw - var(--sp-4-5) * 2)); max-height: calc(100vh - var(--sp-4-5) * 2); overflow-y: auto; padding: var(--sp-3-5); z-index: calc(var(--z-modal) + 1); }
+/* A list opened from a field inside one of these windows stays above it. */
+.s1-dd__panel[role="listbox"] { z-index: calc(var(--z-modal) + 2); }
 .s1-filepop__head { display: flex; flex-direction: column; gap: var(--sp-half); font-size: var(--text-base); }
 .s1-filepop__title { font-size: var(--text-title); font-weight: var(--weight-strong); color: var(--ink); }
 .s1-filepop__body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--sp-2-5); padding: var(--sp-half); margin: calc(var(--sp-half) * -1); }

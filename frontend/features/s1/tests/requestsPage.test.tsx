@@ -170,6 +170,18 @@ describe("Requests page", () => {
     expect(groups).not.toContain("Uncategorised");
   });
 
+  it("opens a request's thread at the request's own level, so it sits under it (PRO-168)", async () => {
+    setup();
+    await loaded();
+    const row = requestRows()[0];
+    fireEvent.click(row.querySelector<HTMLElement>("[data-thread-for]")!);
+    const thread = document.querySelector<HTMLElement>("tr.s1-reqthread-row")!;
+    expect(thread).toHaveClass("s1-reqtree-under");
+    const depth = row.querySelector<HTMLElement>(".s1-reqtree-label")!.style.getPropertyValue("--reqtree-depth");
+    expect(depth).not.toBe("");
+    expect(thread.style.getPropertyValue("--reqtree-depth")).toBe(depth);
+  });
+
   describe("a request row says each fact once", () => {
     const JOINED = "NPL_Fresno_Gas_2025-01.pdf · FRESNO PLANT · General · Fresno Plant · Jan 2025: I dont htink its filled right";
     const joined = () =>

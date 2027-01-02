@@ -60,7 +60,9 @@ export function AnchoredPopover({
     const onDown = (e: PointerEvent) => {
       // The page itself stands in when there is no button: every press outside the window closes it then.
       const onAnchor = anchor !== document.body && anchor.contains(e.target as Node);
-      if (!box.current?.contains(e.target as Node) && !onAnchor) close.current();
+      // A Dropdown's list inside the window is drawn outside it, and is still part of it.
+      const inList = (e.target as Element).closest?.('[role="listbox"]');
+      if (!box.current?.contains(e.target as Node) && !onAnchor && !inList) close.current();
     };
     document.addEventListener("pointerdown", onDown);
     return () => {
@@ -78,7 +80,7 @@ export function AnchoredPopover({
       aria-label={label}
       style={{ top: place?.top ?? -9999, left: place?.left ?? -9999 }}
       onKeyDown={(e) => {
-        if (e.key === "Escape") {
+        if (e.key === "Escape" && !e.defaultPrevented) { // an open list inside takes its own Escape
           e.stopPropagation();
           close.current();
         }
