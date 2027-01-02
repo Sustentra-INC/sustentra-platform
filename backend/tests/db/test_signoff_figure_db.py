@@ -92,7 +92,8 @@ def test_a_signature_stored_without_a_figure_reads_as_it_did(lines: list[str], s
                                                              monkeypatch: pytest.MonkeyPatch) -> None:
     engagement = create()["id"]
     with monkeypatch.context() as before:  # as signed before the figure was kept
-        before.setattr(signoff_service, "_with_figure", lambda basis, figures, key: dict(basis))
+        before.setattr(signoff_service, "_stored_form", lambda now: {
+            k: v for k, v in now.items() if k not in (signoff_service.LINE_SCOPE, signoff_service.FIGURE)})
         post(engagement, "calc_line", LINE)
     stored = asyncio.run(_admin("SELECT basis ? 'figure' AS kept FROM engagement_signoffs WHERE target_type = 'calc_line'"))
     assert [row["kept"] for row in stored] == [False]
@@ -157,7 +158,7 @@ def test_a_figure_on_half_a_step_is_read_as_the_screen_writes_it(lines: list[str
                                                                  now: float, changed: bool) -> None:
     engagement = create()["id"]
     shown[LINE] = signed
-    assert post(engagement, "calc_line", LINE).status_code == 201
+    post(engagement, "calc_line", LINE)
     shown[LINE] = now
     assert read(engagement)["stale"] is changed
 

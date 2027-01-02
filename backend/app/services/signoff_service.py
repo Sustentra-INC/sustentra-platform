@@ -18,9 +18,12 @@ state's ``signatures`` lists those standing, in signing order, and its other fie
 Stale: a sign-off is ``stale`` when anything it depends on changed after it was signed. It is never removed.
 At sign time the service stores a ``basis``: a fingerprint per part (see ``_BASIS`` and ``compute_basis``), read
 under the engagement lock in the same transaction. ``stale`` is "a part the target depends on differs now"; the
-reason names the parts. The methodology page depends on the methodology decisions only; the verification page,
-its blocks and the calculation lines depend on the value review decisions, calc-line decisions, methodology
-decisions (the GWP choice lives there), ``settings.recalculation`` and the document items (placements, set-aside).
+reason names the parts. The methodology page depends on the methodology decisions only; the verification page
+and its blocks depend on the value review decisions, calc-line decisions, methodology decisions (the GWP choice lives
+there), ``settings.recalculation`` and the document items (placements, set-aside).
+A calculation line depends on what that line uses, and on whatever cannot be tied to particular lines
+(``line_signoff_basis``; its basis says ``"scope": "line"``). A line signed before that has no such basis and is read
+as the blocks are.
 A calculation line also keeps the total it was signed on (open flag 356): a deploy can move a figure with no input
 changing, and the signature then reads changed as well. One signed before totals were kept is read by its parts only.
 Where that total cannot be checked now (the recalculation fails, or shows no figures at all) the signature reads
@@ -28,8 +31,8 @@ changed: it is never called current unchecked. A line cannot be signed while the
 figures; cancelling does not run it.
 An ``evidence_line`` depends on its own line's values only (which values its documents give it, and what was decided
 on each), and is signed only once the line has values and none are left to review.
-Comments and request items do not count. Blocks and lines are engagement-wide: which inputs feed one block or
-line is not cheap to resolve.
+Comments and request items do not count. Blocks are engagement-wide: which inputs feed one block is not cheap to
+resolve.
 
 Every refusal is a ``SignoffError`` with the HTTP status and a ``detail`` code. Audit events carry the target and
 role, never the note.
@@ -51,7 +54,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.auth import CurrentUser
-from backend.app.services import engagement_service, evidence_cache
+from backend.app.services import engagement_service, evidence_cache, line_signoff_basis
 from backend.app.services.audit_log import write_audit_event
 from backend.app.services.engagement_setup import team_initials_for
 from backend.app.services.methodology_review import META_KEY
@@ -63,6 +66,9 @@ logger = logging.getLogger(__name__)
 FIGURE = "figure"
 # a signed figure has moved when the screen shows another one (``_as_shown``) or it moved by this many tonnes
 FIGURE_STEP_T = 0.01
+# a calculation line's own basis (``line_signoff_basis``): how its stored basis is marked, and where it sits in what
+# a line's signature is compared with
+LINE_SCOPE = "line"
 
 EVIDENCE_LINE = "evidence_line"
 SUMMARY_DOCUMENT = "summary_document"
@@ -192,8 +198,9 @@ PART_NAMES = {
 # "Recalculation inputs" box, and no GWP horizon is assumed, so a set accepted without one calculates nothing. It comes
 # after "line-source-gwp-and-printed".
 CALCULATION_RULES_VERSION = "2026-12-30-decided-figures"
-# the parts each target depends on. The verification page, its blocks and the lines are engagement-wide: which
-# values and documents feed one block or line is not cheap to resolve, so any of them makes all of them stale.
+# the parts each target depends on. The verification page and its blocks are engagement-wide: which values and
+# documents feed one block is not cheap to resolve, so any of them makes all of them stale. A calculation line has the
+# same part names, each taken of that line alone (``line_signoff_basis``).
 METHODOLOGY_PARTS = ("methodology",)
 VERIFICATION_PARTS = ("values", "lines", "methodology", "settings", "documents", "rules")
 
@@ -242,13 +249,18 @@ _BASIS = text(
 )
 
 
+def _counted_settings(engagement: Mapping[str, Any]) -> dict[str, Any]:
+    settings = engagement.get("settings")
+    return {k: v for k, v in settings.items() if k not in SETTINGS_NOT_COUNTED} if isinstance(settings, dict) else {}
+
+
 async def compute_basis(db: AsyncSession, engagement: Mapping[str, Any]) -> dict[str, str]:
     """The fingerprint of everything a verification sign-off depends on, per part. Call it on the engagement row
     read under the lock (its settings) in the same transaction as the sign-off write."""
 
     row = (await db.execute(_BASIS, {"eid": engagement["id"], "meta": META_KEY})).mappings().one()
     settings = engagement.get("settings")
-    counted = {k: v for k, v in settings.items() if k not in SETTINGS_NOT_COUNTED} if isinstance(settings, dict) else {}
+    counted = _counted_settings(engagement)
     plan = settings.get("calculationLines") if isinstance(settings, dict) else None
     if isinstance(plan, dict) and plan.get("levels"):
         counted["calculationLines"] = {"levels": plan["levels"]}
@@ -277,13 +289,16 @@ async def _moving_methods(db: AsyncSession, engagement: Mapping[str, Any]) -> di
             for key, m in sorted(found.items())}
 
 
-async def line_figures(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser) -> dict[str, str] | None:
+async def _line_run(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser) -> dict[str, Any]:
+    from backend.app.api import recalculation  # lazy: the api package imports services
+
+    return await recalculation.run_recalculation(db, dict(engagement), user)
+
+
+def line_figures(run: Mapping[str, Any]) -> dict[str, str] | None:
     """Every calculation line's total as Results answers it, by line key ("" where it shows none). None where the run
     as a whole shows no figures (no reporting period, no GWP set)."""
 
-    from backend.app.api import recalculation  # lazy: the api package imports services
-
-    run = await recalculation.run_recalculation(db, dict(engagement), user)
     if run.get("period_blocked") or run.get("gwp_blocked"):
         return None
     out: dict[str, str] = {}
@@ -293,10 +308,30 @@ async def line_figures(db: AsyncSession, engagement: Mapping[str, Any], user: Cu
     return out
 
 
-def _with_figure(basis: Mapping[str, str], figures: Mapping[str, str] | None, key: str) -> dict[str, str]:
-    """``basis`` with the line's total; a line no longer in the run has none."""
+async def _line_inputs(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser,
+                       run: Mapping[str, Any] | None) -> line_signoff_basis.LineInputs:
+    return await line_signoff_basis.read(
+        db, engagement, user, run=run, methods=await _moving_methods(db, engagement),
+        settings=_counted_settings(engagement), rules=CALCULATION_RULES_VERSION)
 
-    return dict(basis) if figures is None else {**basis, FIGURE: figures.get(key, "")}
+
+def _for_line(basis: Mapping[str, Any], inputs: line_signoff_basis.LineInputs | None,
+              figures: Mapping[str, str] | None, key: str) -> dict[str, Any]:
+    """What one line's signature is compared with: the engagement's basis (a signature from before lines had their
+    own), the line's own under ``LINE_SCOPE``, and the line's total (a line no longer in the run has none)."""
+
+    out: dict[str, Any] = dict(basis)
+    if inputs is not None:
+        out[LINE_SCOPE] = inputs.of(key)
+    if figures is not None:
+        out[FIGURE] = figures.get(key, "")
+    return out
+
+
+def _stored_form(now: Mapping[str, Any]) -> dict[str, Any]:
+    """The basis a line's signature keeps."""
+
+    return {"scope": LINE_SCOPE, **now[LINE_SCOPE], **({FIGURE: now[FIGURE]} if FIGURE in now else {})}
 
 
 def _as_shown(total: float) -> str:
@@ -558,15 +593,27 @@ def standing(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return list(held.values())
 
 
-def _stale(event: Mapping[str, Any], now_basis: Mapping[str, str]) -> dict[str, Any]:
+def _stale(event: Mapping[str, Any], now_basis: Mapping[str, Any]) -> dict[str, Any]:
     """Stale: the basis stored at sign time differs from the current one in a part the target depends on. A sign-off
     with no stored basis (never the case for ones this code wrote) is not stale."""
 
     changed: list[str] = []
     if event["action"] == "signed" and isinstance(event.get("basis"), dict):
         stored = event["basis"]
-        changed = [p for p in parts_of(event["target_type"], event["target_key"])
-                   if (p in stored or p == "rules") and stored.get(p, "") != now_basis.get(p)]
+        parts = parts_of(event["target_type"], event["target_key"])
+        if stored.get("scope") == LINE_SCOPE and LINE_SCOPE not in now_basis:
+            changed = ["lines"]  # the line's own inputs could not be read: never current unchecked
+        elif stored.get("scope") == LINE_SCOPE:
+            now = now_basis[LINE_SCOPE]
+            differs = {p for p in parts if stored.get(p) != now.get(p)}
+            if stored.get("working") != now.get("working"):  # also where it cannot be worked out now
+                differs.add("lines")
+            if "factors" in now and stored.get("factors") != now["factors"] and "lines" not in differs:
+                differs.add("methodology")
+            changed = [p for p in parts if p in differs]
+        else:
+            changed = [p for p in parts
+                       if (p in stored or p == "rules") and stored.get(p, "") != now_basis.get(p)]
         if FIGURE in stored and "lines" not in changed \
                 and (FIGURE not in now_basis or _figure_moved(stored[FIGURE], now_basis[FIGURE])):
             changed.append("lines")  # the calculation line no longer shows what was signed, or that cannot be checked
@@ -574,7 +621,7 @@ def _stale(event: Mapping[str, Any], now_basis: Mapping[str, str]) -> dict[str, 
             "stale_parts": changed}
 
 
-def _state(events: list[dict[str, Any]], now_basis: Mapping[str, str], user: CurrentUser) -> dict[str, Any]:
+def _state(events: list[dict[str, Any]], now_basis: Mapping[str, Any], user: CurrentUser) -> dict[str, Any]:
     """The target's state from its events of one role, in order."""
 
     signatures = standing(events)
@@ -625,13 +672,14 @@ async def _latest_events(db: AsyncSession, engagement_id: uuid.UUID, *, target_t
     return [_event(dict(r)) for r in rows]
 
 
-async def _figures_or_none(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser) -> dict[str, str] | None:
-    """``line_figures`` for reading the signatures: a run that fails never takes the list of sign-offs with it, and
-    the signatures that hold a figure then read changed."""
+async def _run_or_none(db: AsyncSession, engagement: Mapping[str, Any],
+                       user: CurrentUser) -> dict[str, Any] | None:
+    """The recalculation for reading the signatures: a run that fails never takes the list of sign-offs with it, and
+    the signatures that rest on it then read changed."""
 
     try:
         async with db.begin_nested():
-            return await line_figures(db, engagement, user)
+            return await _line_run(db, engagement, user)
     except Exception:
         logger.exception("signed lines not compared with their figures (engagement %s)", engagement["id"])
         return None
@@ -653,16 +701,26 @@ async def current_states(db: AsyncSession, engagement: Mapping[str, Any], user: 
              if any(kind == EVIDENCE_LINE and held[(kind, key)] for kind, key in signoffs) else {})
     gone = {"values": evidence_cache.digest([])}  # a line no longer on the engagement holds no values
     figures: dict[str, str] | None = None
-    if any(kind == "calc_line" and any(FIGURE in (e.get("basis") or {}) for e in held[(kind, key)])
-           for kind, key in signoffs):
-        figures = await _figures_or_none(db, engagement, user)
-    def basis_of(kind: str, key: str) -> Mapping[str, str]:
+    inputs: line_signoff_basis.LineInputs | None = None
+    signed = [e.get("basis") or {} for kind, key in signoffs if kind == "calc_line" for e in held[(kind, key)]]
+    own = any(basis.get("scope") == LINE_SCOPE for basis in signed)
+    if own or any(FIGURE in basis for basis in signed):
+        run = await _run_or_none(db, engagement, user)
+        figures = None if run is None else line_figures(run)
+        if own:
+            try:
+                async with db.begin_nested():
+                    inputs = await _line_inputs(db, engagement, user, run)
+            except Exception:
+                logger.exception("signed lines not compared with their inputs (engagement %s)", engagement["id"])
+
+    def basis_of(kind: str, key: str) -> Mapping[str, Any]:
         if kind == EVIDENCE_LINE:
             return lines.get(key, {}).get("basis", gone)
         if kind == SUMMARY_DOCUMENT:
             return _document_basis(documents.get(key), accepts.get(key))
         if kind == "calc_line":
-            return _with_figure(now_basis, figures, key)
+            return _for_line(now_basis, inputs, figures, key)
         return now_basis
 
     # a summary document's state carries its file name, for the workbook's Sign-offs sheet
@@ -746,7 +804,7 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
             raise SignoffError(404, "document_not_found")
     name, initials = signer_of(locked, user)
 
-    async def basis_now() -> dict[str, str]:
+    async def basis_now() -> dict[str, Any]:
         if kind == SUMMARY_DOCUMENT:
             if role == ACCEPT_ROLE:
                 return ({"reading": document["reading"], "edits": document["edits"]} if document
@@ -756,13 +814,15 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
             now = await compute_basis(db, locked)
             try:
                 async with db.begin_nested():
-                    figures = await line_figures(db, locked, user)
-            except Exception:  # nothing is signed on a figure that cannot be checked
+                    run = await _line_run(db, locked, user)
+                    inputs = await _line_inputs(db, locked, user, run)
+            except Exception:  # nothing is signed on a figure, or on inputs, that cannot be checked
                 logger.exception("line not signed: its figure was not worked out (engagement %s)", locked["id"])
                 raise SignoffError(503, "figure_unavailable") from None
+            figures = line_figures(run)
             if figures is None:  # the run shows no figures: a signature now would hold none to compare later
                 raise SignoffError(503, "figure_unavailable")
-            return _with_figure(now, figures, key)
+            return _for_line(now, inputs, figures, key)
         if kind != EVIDENCE_LINE:
             return await compute_basis(db, locked)
         found = (await evidence_lines(db, locked, user)).get(key)
@@ -807,17 +867,18 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
         raise SignoffError(409, "line_not_reviewed")
     if verb == "sign" and kind == SUMMARY_DOCUMENT and role == DEFAULT_ROLE and not _holding(accept, document):
         raise SignoffError(409, "document_not_accepted")
-    basis: dict[str, str] | None = None
+    now: dict[str, Any] | None = None  # what the signature written is read against
 
     async def write(signing: bool) -> dict[str, Any]:
         """One event of the stream and its audit entry."""
 
-        nonlocal basis
-        basis = None
+        nonlocal now
+        now = basis = None
         if signing:
-            basis = (line["basis"] if line is not None
-                     else await basis_now() if kind in (SUMMARY_DOCUMENT, "calc_line")
-                     else await compute_basis(db, locked))
+            now = (line["basis"] if line is not None
+                   else await basis_now() if kind in (SUMMARY_DOCUMENT, "calc_line")
+                   else await compute_basis(db, locked))
+            basis = _stored_form(now) if kind == "calc_line" else now
         seq_no = (await db.execute(
             text("SELECT coalesce(max(seq_no), 0) + 1 FROM engagement_signoffs WHERE engagement_id = :eid "
                  "AND target_type = :tt AND target_key = :tk AND role = :role"),
@@ -854,6 +915,6 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
         raise SignoffError(409, "not_signed") from None
     # the others' signatures are read against what the target depends on now. A line's cancel leaves none standing, so
     # it needs no basis and no recalculation.
-    if basis is None and kind != "calc_line":
-        basis = await basis_now()
-    return _state([*before, *cancelled, event], basis or {}, user)
+    if now is None and kind != "calc_line":
+        now = await basis_now()
+    return _state([*before, *cancelled, event], now or {}, user)
