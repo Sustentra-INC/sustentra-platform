@@ -366,6 +366,10 @@ button.s1-state:focus-visible { outline: var(--focus-ring); outline-offset: var(
   font-size: var(--text-sm);
   line-height: var(--leading-body);
   padding: var(--spacing-sm);
+  /* A sentence in a box: it wraps whatever the mark or its cell do. */
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
 }
 
 .s1-state--explained:hover .s1-tooltip,
@@ -3566,6 +3570,8 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-cp-cat__head h3 { margin: 0; font-size: var(--text-sm); font-weight: var(--weight-strong); color: var(--ink); }
 .s1-cp-scroll { max-height: 32rem; overflow: auto; }
 .s1-cp-lines th { position: sticky; top: 0; z-index: 1; background: var(--sf-card); }
+/* Headings are indented as the values under them are. */
+.s1-vw-table.s1-cp-lines > thead > tr > th { padding-inline: var(--sp-2); }
 .s1-cp-expanded > td { padding: 0; background: var(--sf-page); }
 .s1-cp-detail { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); }
 .s1-cp-route { margin: 0; color: var(--ink-2); }
