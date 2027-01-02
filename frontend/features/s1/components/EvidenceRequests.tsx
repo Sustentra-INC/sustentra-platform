@@ -17,6 +17,7 @@ import {
   saveReplyFile,
   threadMessage,
   type FiledAnswer,
+  type PlacedFile,
   type PlacementSuggestions,
   type Reply,
   type ReplaceChoice,
@@ -472,7 +473,7 @@ function RequestsView({
     const kept = (local?.messages ?? []).filter((m) => m.system);
     if (!read) return local && { ...local, requestFiles: [], messages: kept };
     const raiser = (team: string | null) => (engagement.engagementTeam ?? []).find((m) => m.name === team);
-    const fileOf = (r: Reply) => (f: Reply["files"][number]): ThreadFile => ({ id: f.id, name: f.name, type: f.type, size: f.size, url: replyFileUrl(id, r.id, f.id), replyId: r.id, pageCount: f.pageCount ?? null });
+    const fileOf = (r: Reply) => (f: Reply["files"][number]): ThreadFile => ({ id: f.id, name: f.name, type: f.type, size: f.size, url: replyFileUrl(id, r.id, f.id), replyId: r.id, pageCount: f.pageCount ?? null, ...(f.placed ? { placed: placedAction(f.name, f.placed) } : {}) });
     // DA-2: the files the request was added with are its opening message, shown on the request itself.
     const opening = read.replies.find((r) => r.opening && !r.deleted);
     const fromServer: ThreadMessage[] = read.replies.filter((r) => !r.opening).map((r) => ({
@@ -507,6 +508,12 @@ function RequestsView({
   const [preview, setPreview] = useState<{ askId: string; fileId: string } | null>(null);
   const [filePop, setFilePop] = useState<{ askId: string; fileId: string; kind: "save" | "replace"; anchor: HTMLElement } | null>(null);
   const [filePending, setFilePending] = useState<string | null>(null);
+  // Why Save to or Replace was refused, said inside the window that asked; another window (or none) doesn't show it.
+  const [popProblem, setPopProblem] = useState<{ pop: object; message: string } | null>(null);
+  const openPop = useRef(filePop);
+  useEffect(() => {
+    openPop.current = filePop;
+  }, [filePop]);
   // The folder last opened or closed in the tree: New request's default category.
   const [lastFolder, setLastFolder] = useState<string | null>(null);
   const newRequestButton = useRef<HTMLButtonElement>(null);
@@ -1102,6 +1109,8 @@ function RequestsView({
     const me = teamAuthor(engagement);
     setFilePending(file.id);
     setProblem(null);
+    setPopProblem(null);
+    const from = openPop.current;
     fileApi
       .file(ask.id, file.replyId, file.id, choice.kind === "save" ? choice : { kind: "replace", documentId: choice.documentId })
       .then(async (answer) => {
@@ -1133,7 +1142,9 @@ function RequestsView({
       })
       .catch((error: unknown) => {
         setFilePending(null);
-        setProblem(replyFileMessage(error));
+        // In the window while it is still open; the page's banner only once it has been closed.
+        if (from && openPop.current === from) setPopProblem({ pop: from, message: replyFileMessage(error) });
+        else setProblem(replyFileMessage(error));
         // Already placed elsewhere: the thread and the tree say where.
         if (isTreeCode(error, "already_placed")) fileApi.reread(ask.id);
       });
@@ -1148,7 +1159,7 @@ function RequestsView({
         actions={{
           placeable: !opening,
           selected: preview?.fileId === file.id,
-          done: thread?.fileActions?.[file.id] ?? null,
+          done: thread?.fileActions?.[file.id] ?? file.placed ?? null,
           busy: filePending === file.id,
           canFile: Boolean(fileApi && file.replyId),
           onPreview: () => setPreview({ askId: ask.id, fileId: file.id }),
@@ -1502,11 +1513,11 @@ function RequestsView({
           file={previewFile.file}
           from={`From ${previewFile.from} · ${longDate(previewFile.at)}`}
           status={(() => {
-            const done = previewFile.thread?.fileActions?.[previewFile.file.id];
+            const done = previewFile.thread?.fileActions?.[previewFile.file.id] ?? previewFile.file.placed;
             return done ? actionLine(done) : "Not saved to Supporting documents yet";
           })()}
           placeable={!previewFile.opening}
-          canFile={Boolean(fileApi && previewFile.file.replyId) && !previewFile.thread?.fileActions?.[previewFile.file.id]}
+          canFile={Boolean(fileApi && previewFile.file.replyId) && !(previewFile.thread?.fileActions?.[previewFile.file.id] ?? previewFile.file.placed)}
           load={fileApi && previewFile.file.replyId ? () => fileApi.preview(previewFile.ask.id, previewFile.file.replyId!, previewFile.file.id) : null}
           loadContent={fileApi?.content && previewFile.file.replyId ? () => fileApi.content!(previewFile.ask.id, previewFile.file.replyId!, previewFile.file.id) : null}
           busy={filePending === previewFile.file.id}
@@ -1536,6 +1547,8 @@ function RequestsView({
                   data={data}
                   pending={state}
                   busy={filePending === popFile.file.id}
+                  problem={popProblem?.pop === filePop ? popProblem.message : null}
+                  onPicked={() => setPopProblem(null)}
                   onCancel={() => setFilePop(null)}
                   onSave={(folderKey, newFolderLabel) => fileTo(popFile.ask, popFile.file, { kind: "save", folderKey, newFolderLabel })}
                 />
@@ -1545,6 +1558,8 @@ function RequestsView({
                   data={data}
                   pending={state}
                   busy={filePending === popFile.file.id}
+                  problem={popProblem?.pop === filePop ? popProblem.message : null}
+                  onPicked={() => setPopProblem(null)}
                   onCancel={() => setFilePop(null)}
                   onReplace={(doc) => fileTo(popFile.ask, popFile.file, { kind: "replace", documentId: doc.document_id, fileName: doc.file_name })}
                 />
@@ -2643,6 +2658,22 @@ function actionLine(action: FileAction): string {
   return `Saved to ${action.path ?? "Supporting documents"}`;
 }
 
+/** The row's line for a file the server says is already saved or replaced. */
+function placedAction(fileName: string, p: PlacedFile): FileAction {
+  return {
+    kind: p.action,
+    filed: true,
+    documentId: p.documentId,
+    fileName,
+    path: p.folderPath.length ? p.folderPath.join(" › ") : undefined,
+    oldFile: p.replacedName ?? undefined,
+    oldDocumentId: p.replacedDocumentId ?? undefined,
+    setAside: p.setAside,
+    at: p.at,
+    by: p.by ?? "",
+  };
+}
+
 /** A file on a message: type, name, "PDF · 284 KB", then Preview, Download, Save to… and Replace…
  *  (W-07; not on internal-note files). Once saved or replaced, the row says where and the two are off. */
 function FileRow({
@@ -2839,6 +2870,8 @@ function SaveChoices({
   data,
   pending,
   busy,
+  problem,
+  onPicked,
   onCancel,
   onSave,
 }: {
@@ -2846,6 +2879,9 @@ function SaveChoices({
   data: PlacementSuggestions | null;
   pending: SuggestState;
   busy: boolean;
+  /** Why the server refused the last try. */
+  problem: string | null;
+  onPicked: () => void;
   onCancel: () => void;
   onSave: (folderKey: string, newFolderLabel: string | null) => void;
 }) {
@@ -2861,6 +2897,7 @@ function SaveChoices({
   const canMakeFolder = chosen === NEW_FOLDER_PARENT;
   const label = canMakeFolder && newFolder !== null ? newFolder.trim() : "";
   const pick = (key: string) => {
+    onPicked();
     setPicked(key);
     if (key !== NEW_FOLDER_PARENT) setNewFolder(null);
   };
@@ -2901,16 +2938,27 @@ function SaveChoices({
       {canMakeFolder ? (
         <div className="s1-filepop__newfolder">
           {newFolder === null ? (
-            <button className="s1-button s1-button--compact" type="button" onClick={() => setNewFolder("")}>
+            <button className="s1-button s1-button--compact" type="button" onClick={() => {
+              onPicked();
+              setNewFolder("");
+            }}>
               <IconPlus size={14} aria-hidden /> New folder here
             </button>
           ) : (
             <label className="s1-filepop__newfolder">
               <span className="s1-field-label">New folder name</span>
-              <input className="s1-input" type="text" maxLength={80} autoFocus value={newFolder} onChange={(e) => setNewFolder(e.target.value)} />
+              <input className="s1-input" type="text" maxLength={80} autoFocus value={newFolder} onChange={(e) => {
+                onPicked();
+                setNewFolder(e.target.value);
+              }} />
             </label>
           )}
         </div>
+      ) : null}
+      {problem ? (
+        <p className="s1-system-banner" role="alert">
+          {problem}
+        </p>
       ) : null}
       <div className="s1-filepop__foot">
         <span className="s1-muted">Values in this file wait for acceptance on Supporting documents.</span>
@@ -2940,6 +2988,8 @@ function ReplaceChoices({
   data,
   pending,
   busy,
+  problem,
+  onPicked,
   onCancel,
   onReplace,
 }: {
@@ -2947,6 +2997,9 @@ function ReplaceChoices({
   data: PlacementSuggestions | null;
   pending: SuggestState;
   busy: boolean;
+  /** Why the server refused the last try. */
+  problem: string | null;
+  onPicked: () => void;
   onCancel: () => void;
   onReplace: (doc: ReplaceChoice) => void;
 }) {
@@ -2970,7 +3023,10 @@ function ReplaceChoices({
       <div className="s1-filepop__body" role="radiogroup" aria-label="Document">
         <SuggestNote state={pending} what="documents" />
         {suggestion ? (
-          <Suggestion on={chosen === suggestion.document_id} label="Suggested document" ai={Boolean(data?.ai_used)} reason={suggestion.reason} onPick={() => setPicked(suggestion.document_id)}>
+          <Suggestion on={chosen === suggestion.document_id} label="Suggested document" ai={Boolean(data?.ai_used)} reason={suggestion.reason} onPick={() => {
+            onPicked();
+            setPicked(suggestion.document_id);
+          }}>
             <span className="s1-filepop__doc">
               <span aria-hidden className={`s1-et-doc-tag s1-batch__tag--${fileExt(suggestion.file_name)}`}>{fileExt(suggestion.file_name).toUpperCase()}</span>
               <span className="s1-filepop__doc-text">
@@ -2993,7 +3049,10 @@ function ReplaceChoices({
             <span className="s1-filepop__label">Choose another document</span>
             <div className="s1-filepop__list">
               {others.slice(0, query ? undefined : 6).map((d) => (
-                <Choice key={d.document_id} on={chosen === d.document_id} onPick={() => setPicked(d.document_id)}>
+                <Choice key={d.document_id} on={chosen === d.document_id} onPick={() => {
+                  onPicked();
+                  setPicked(d.document_id);
+                }}>
                   <span className="s1-filepop__path">{docLine(d)}</span>
                 </Choice>
               ))}
@@ -3018,6 +3077,11 @@ function ReplaceChoices({
           </p>
         ) : null}
       </div>
+      {problem ? (
+        <p className="s1-system-banner" role="alert">
+          {problem}
+        </p>
+      ) : null}
       <div className="s1-filepop__foot">
         <span className="s1-filepop__buttons">
           <button className="s1-button s1-button--compact" type="button" onClick={onCancel}>

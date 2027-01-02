@@ -4,6 +4,7 @@ The provenance is kept on the document's own decision (its ``workpaper_items`` i
 
     {"kind": "request_reply", "action": "saved" | "replaced", "ask_id", "reply_id", "file_id",
      "saved_by" (user id), "saved_by_name", "saved_at" (ISO 8601 UTC), "replaced_document_id" (replaced only),
+     "folder_path" (labels) and "replaced_name" (as the thread's line said them; absent on earlier saves),
      "listed_until_opened" (true: listed and marked until each user opens it; absent on earlier saves, which are
      only while their values wait)}
 
@@ -64,6 +65,21 @@ def document_of_file(decisions: Mapping[str, Mapping[str, Any]], file_id: str) -
         if origin["file_id"] == file_id:
             return document_id, origin
     return None
+
+
+def placed_files(decisions: Mapping[str, Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+    """reply file id -> what became of it, as the thread answers it on the file (``placed``). By id, never by name."""
+
+    found: dict[str, dict[str, Any]] = {}
+    for document_id, o in origins(decisions).items():
+        path = o.get("folder_path")
+        found[o["file_id"]] = {
+            "action": o["action"], "documentId": document_id, "at": o["saved_at"], "by": o.get("saved_by_name"),
+            "folderPath": [str(p) for p in path] if isinstance(path, list) else [],
+            "replacedName": o.get("replaced_name"), "replacedDocumentId": o.get("replaced_document_id"),
+            "setAside": int(o.get("old_accepted_values_set_aside") or 0),
+        }
+    return found
 
 
 def is_request_relationship(relationship: Any) -> bool:

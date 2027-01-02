@@ -12,6 +12,7 @@
 - Close, Withdraw and Reopen are no longer refused for a request whose kept messages fill its size limit. A client reply still uploading when the request is withdrawn is refused (`409 request_withdrawn`). The list gives a calculation-line request the same category as the tree.
 - Tree nodes changed: Unassigned documents, Unassigned supporting evidence, methodology sections and boxes, verification fuels. No "Uncategorised".
 - New route `POST .../evidence/arrivals/{document_id}/opened`; arrivals gains `opened_document_ids`.
+- The team thread's reply files gain `placed` once saved or used to replace a document.
 
 ## The facility list's Accept says who by name (PRO-172, 30 Dec 2026)
 

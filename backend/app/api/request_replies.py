@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from backend.app.api import documents as documents_api
 from backend.app.api.engagement_access import register_coded_errors
 from backend.app.api.engagements import _visible, require_open_engagement
+from backend.app.api.evidence_tree import stored_document_decisions
 from backend.app.api.s1_access import can_see, s1_reader, s1_writer
 from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session, get_sessionmaker_dependency
@@ -40,6 +41,7 @@ from backend.app.services.document_content_service import (
     document_content_at,
 )
 from backend.app.services import request_notification_service as notifications
+from backend.app.services import request_origin as ro
 from backend.app.services import request_reply_service as replies
 from backend.app.services import request_service as rs
 from backend.app.services import request_tree_service as rts
@@ -132,6 +134,13 @@ async def get_thread(
         raise _fail(exc) from exc
     summary = rts.request_summary(ask, rts.key_of(ask), None, activity, notifications.contact_names(engagement))
     summary["fileName"] = await _document_name(engagement, user, summary["documentId"])
+    # A file already saved or replaced says so, so its row holds after a reload and for other people. Team only: the
+    # client portal reads the thread through its own route.
+    placed = ro.placed_files(await stored_document_decisions(db, engagement))
+    for reply in found:
+        for file in reply["files"]:
+            if file["id"] in placed:
+                file["placed"] = placed[file["id"]]
     return {"ask": summary, "replies": found}
 
 

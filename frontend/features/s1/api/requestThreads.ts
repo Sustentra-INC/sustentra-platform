@@ -13,6 +13,20 @@ export interface ReplyFile {
   type: string;
   size: number;
   pageCount?: number | null;
+  /** Team thread only: the file was already saved or used to replace a document (it is placed once). */
+  placed?: PlacedFile;
+}
+
+export interface PlacedFile {
+  action: "saved" | "replaced";
+  documentId: string;
+  at: string;
+  by: string | null;
+  /** Where it was filed, as the thread's line said it. Empty on files placed before this was kept. */
+  folderPath: string[];
+  replacedName: string | null;
+  replacedDocumentId: string | null;
+  setAside: number;
 }
 
 export interface Reply {

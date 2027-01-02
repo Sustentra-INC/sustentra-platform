@@ -6,7 +6,7 @@
  */
 import { ApiError } from "../../../lib/api";
 import type { CreateRequestBody } from "../api/requests";
-import type { FiledAnswer, PlacementSuggestions, Reply, ReplyFile, ThreadResponse } from "../api/requestThreads";
+import type { FiledAnswer, PlacedFile, PlacementSuggestions, Reply, ReplyFile, ThreadResponse } from "../api/requestThreads";
 import type { EvidenceFolderSetting } from "../api/evidenceTree";
 import { matchScore, replaceCandidates, saveTargets, suggestFolder, suggestReplacement } from "../requests/fileTargets";
 import { ATTACH_MAX_BYTES, ATTACH_TYPES } from "../requests/threads";
@@ -48,6 +48,8 @@ interface Placed {
   /** When and by whom (the tree's `fromRequest`); absent on a copy saved before S-08. */
   at?: string;
   by?: string;
+  /** Replace: the name of the document it took the place of. */
+  replacedName?: string;
 }
 let placed: Record<string, Placed> = {};
 
@@ -88,7 +90,22 @@ export function setDemoReplies(saved: unknown): void {
 /** One request's thread, as the route answers it (synchronous: the demo's screens draw it at once). */
 export function demoThread(engagementId: string, askId: string): ThreadResponse {
   askOf(askId);
-  return { ask: demoTreeRequest(engagementId, askId)!, replies: repliesOf(askId) };
+  const replies = repliesOf(askId).map((r) => ({
+    ...r,
+    files: r.files.map((f) => {
+      const p = placed[`${askId}|${r.id}|${f.id}`];
+      return p ? { ...f, placed: placedFileOf(p) } : f;
+    }),
+  }));
+  return { ask: demoTreeRequest(engagementId, askId)!, replies };
+}
+
+function placedFileOf(p: Placed): PlacedFile {
+  return {
+    action: p.answer.action, documentId: p.answer.document_id, at: p.at ?? new Date(0).toISOString(), by: p.by ?? DEMO_ACTOR.name,
+    folderPath: p.answer.folder_path, replacedName: p.replacedName ?? null,
+    replacedDocumentId: p.answer.replaced_document_id ?? null, setAside: p.answer.old_accepted_values_set_aside ?? 0,
+  };
 }
 
 /** A request's replies, oldest first (deleted ones as tombstones). */
@@ -454,7 +471,7 @@ export const requestThreadRoutes: DemoRoute[] = [
         already_saved: false, action: "replaced", folder_key: old!.target, folder_path: path,
         replaced_document_id: old!.documentId, old_accepted_values_set_aside: old!.accepted,
       };
-      placed = { ...placed, [id]: { call, answer, at: new Date().toISOString(), by: DEMO_ACTOR.name } };
+      placed = { ...placed, [id]: { call, answer, at: new Date().toISOString(), by: DEMO_ACTOR.name, replacedName: old!.fileName } };
       publishPlaced();
       systemLine(params.ask, `Replaced ${old!.fileName} by ${DEMO_ACTOR.name}`);
       return answer;

@@ -302,3 +302,89 @@ describe("reply file actions", () => {
     await waitFor(() => expect(within(panel).getByRole("alert")).toHaveTextContent("The preview couldn’t be loaded."), SOON);
   });
 });
+
+describe("a file already placed, as the server says it", () => {
+  const rows = () => within(thread()).getAllByRole("button", { name: `Download ${SEED_FILE}` }).map((b) => b.closest(".s1-reqthread__file") as HTMLElement);
+  const button = (row: HTMLElement, verb: "Save" | "Replace") => within(row).getByRole("button", { name: new RegExp(`^${verb} `) });
+
+  it("stays off after a reload, in the thread and the preview, and only for the placed one of two files with one name", async () => {
+    const { api } = demoThreadApi();
+    const askId = "ASK-SEED-1";
+    const seeded = (await api.load(askId)).replies.find((r) => r.files.some((f) => f.name === SEED_FILE))!;
+    const first = seeded.files.find((f) => f.name === SEED_FILE)!;
+    await api.reply(askId, "Again.", [new File(["%PDF-1.4 other"], SEED_FILE, { type: "application/pdf" })], "same-name");
+    // Placed by someone else: the page has nothing of its own about it.
+    await api.replace(askId, seeded.id, first.id, "DOC-BLOCKED");
+    setup();
+    await waitFor(() => expect(rows()).toHaveLength(2), SOON);
+    const [placed, other] = rows();
+    await waitFor(() => expect(button(placed, "Save")).toBeDisabled(), SOON);
+    expect(button(placed, "Replace")).toBeDisabled();
+    expect(placed).toHaveTextContent("Replaced scan_0417.pdf");
+    await waitFor(() => expect(button(other, "Save")).toBeEnabled(), SOON);
+    expect(button(other, "Replace")).toBeEnabled();
+    expect(other).not.toHaveTextContent("Replaced");
+    // The thread's own line is there once.
+    expect(thread().textContent!.match(/Replaced scan_0417\.pdf by /g)).toHaveLength(1);
+
+    fireEvent.click(within(placed).getByRole("button", { name: `Preview ${SEED_FILE}` }));
+    const panel = screen.getByRole("dialog", { name: `Preview ${SEED_FILE}` });
+    expect(panel).toHaveTextContent("Replaced scan_0417.pdf");
+    expect(panel).not.toHaveTextContent("Not saved to Supporting documents yet");
+    expect(within(panel).getByRole("button", { name: /Save to…/ })).toBeDisabled();
+    expect(within(panel).getByRole("button", { name: /Replace…/ })).toBeDisabled();
+  }, 20000);
+});
+
+describe("a refused Save to or Replace", () => {
+  const refusing = (code: string) => (api: RequestThreadApi): RequestThreadApi => ({
+    ...api,
+    save: () => Promise.reject(new ApiError(409, code, { detail: code }, null)),
+    replace: () => Promise.reject(new ApiError(409, code, { detail: code }, null)),
+  });
+
+  it("says why inside the Save to window only, until something else is picked or it is closed", async () => {
+    setup({}, refusing("folder_exists"));
+    let pop = await openSave();
+    const refuse = async () => {
+      fireEvent.click(within(pop).getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(within(pop).getByRole("alert")).toBeInTheDocument(), SOON);
+      // One alert on the page: the window's, not the top banner's too.
+      expect(screen.getAllByRole("alert")).toHaveLength(1);
+    };
+    await refuse();
+    fireEvent.click(within(pop).getByRole("radio", { name: "Summary documents and workbook" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    await refuse();
+    fireEvent.click(within(pop).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    pop = await openSave();
+    expect(screen.queryByRole("alert")).toBeNull();
+  }, 20000);
+
+  it("says why inside the Replace window only, until another document is picked", async () => {
+    setup({}, refusing("kind_mismatch"));
+    fireEvent.click(within(fileRow(SEED_FILE)).getByRole("button", { name: `Replace a document with ${SEED_FILE}` }));
+    const pop = await loadedPopover("Replace an existing document");
+    fireEvent.click(within(pop).getByRole("button", { name: "Replace" }));
+    await waitFor(() => expect(within(pop).getByRole("alert")).toBeInTheDocument(), SOON);
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    fireEvent.click(within(pop).getAllByRole("radio")[1]);
+    expect(screen.queryByRole("alert")).toBeNull();
+  }, 20000);
+
+  it("says it in the page's banner when the window was closed before the answer", async () => {
+    let refuse = () => {};
+    setup({}, (api) => ({
+      ...api,
+      save: () => new Promise((_, reject) => {
+        refuse = () => reject(new ApiError(409, "folder_exists", { detail: "folder_exists" }, null));
+      }),
+    }));
+    const pop = await openSave();
+    fireEvent.click(within(pop).getByRole("button", { name: "Save" }));
+    fireEvent.keyDown(pop, { key: "Escape" });
+    await act(async () => refuse());
+    expect(await screen.findByRole("alert")).toHaveClass("s1-system-banner");
+  }, 20000);
+});

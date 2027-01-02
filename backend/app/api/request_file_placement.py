@@ -269,11 +269,16 @@ async def _place(db: AsyncSession, request: Request, response: Response, engagem
         at = _now()
         by = rs.actor_of(user).name
         set_aside = rfs.document_summary(old, loaded, folders, old_decision)["accepted_values"] if old is not None else 0
+        replaced_name = str(old.document.get("file_name") or "") if old is not None else None
+        path_labels = list(folder.path)
+        if old is not None and created_folder is None:
+            path_labels = rfs.path_of(old.slots, folders, old_decision) or path_labels
         origin = rfs.origin_record(action, ask_id=ask_id, reply_id=reply_id, file_id=str(file["id"]),
                                    user_id=str(user.id), user_name=by, at=at, folder_key=folder.key,
                                    folder_name=created_folder["name"] if created_folder else None,
                                    replaced_document_id=str(old.document_id) if old is not None else None,
-                                   old_accepted_values_set_aside=set_aside if old is not None else None)
+                                   old_accepted_values_set_aside=set_aside if old is not None else None,
+                                   folder_path=path_labels, replaced_name=replaced_name)
         if old is None:  # a save: the person picked this line
             placed_on = {folder.target: {"by": by, "at": at, "picked": True}}
         else:  # a replace: the new document inherits the note of a place a person had put the old one in
@@ -286,10 +291,6 @@ async def _place(db: AsyncSession, request: Request, response: Response, engagem
         await workpaper_item_service.save_item(
             db, org_id=engagement["org_id"], engagement_id=engagement["id"], kind="document", item_key=document_id,
             payload=payload, user_id=user.id)
-        replaced_name = str(old.document.get("file_name") or "") if old is not None else None
-        path_labels = list(folder.path)
-        if old is not None and created_folder is None:
-            path_labels = rfs.path_of(old.slots, folders, old_decision) or path_labels
         await replies.add_system_line(db, engagement, ask_id,
                                       rfs.system_line(action, path_labels, by, replaced_name), by,
                                       client_response=bool(file["client_response"]))

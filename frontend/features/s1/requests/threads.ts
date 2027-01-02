@@ -22,6 +22,8 @@ export interface ThreadFile {
   replyId?: string;
   /** The server's page count (a PDF's pages; an image is one), when it knows it. */
   pageCount?: number | null;
+  /** What the server says became of it: saved or used to replace a document. */
+  placed?: FileAction;
 }
 
 export interface ThreadAuthor {

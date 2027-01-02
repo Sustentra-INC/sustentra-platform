@@ -390,6 +390,15 @@ Each sent request has a thread: replies oldest first, each with 0-10 files. Repl
 ```
 
   A deleted reply stays as a tombstone: `deleted: true`, `deletedAt` set, `body: null`, `files: []`. `authorKind` is `team` or `client` (and `system` with `authorUserId: null` for the lines PR #397 adds, below; not deletable, not counted in `replyCount`). `editedAt` is always `null` (replies cannot be edited). `opening` (DA-2) is `true` for the files a request was created with (see POST .../requests): at most one per request, always first, `authorKind: "team"`; it is not counted in `replyCount` or `fileCount`. `category` is the stored category or `null`.
+- A file already saved to Supporting documents or used to replace a document also carries `placed` (a file is placed once; match by the file's `id`, never its name). Absent on every other file, and never on the client portal's thread:
+
+  ```json
+  "placed": { "action": "replaced", "documentId": "doc-2", "at": "2027-01-02T10:00:00+00:00", "by": "Dana Ortiz",
+              "folderPath": ["Scope 1", "Stationary combustion", "Natural gas", "Kent Cannery"],
+              "replacedName": "scan_0417.pdf", "replacedDocumentId": "doc-1", "setAside": 2 }
+  ```
+
+  `action` is `saved` or `replaced`. `replacedName` and `replacedDocumentId` are `null` and `setAside` is `0` on a save. Files placed before this field existed have `folderPath: []` and `replacedName: null`.
 - Errors: `404 engagement_not_found`, `404 request_not_found`.
 
 ### POST /api/v1/engagements/{engagement_id}/requests/{ask_id}/replies  `[live on staging]`

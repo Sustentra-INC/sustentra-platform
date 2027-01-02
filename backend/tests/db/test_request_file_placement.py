@@ -852,3 +852,33 @@ def test_the_line_about_saving_a_client_responses_file_is_not_for_the_client(wor
     assert saved.status_code == 201, saved.text
     lines = asyncio.run(_admin("SELECT client_response FROM request_replies WHERE author_kind = 'system'"))
     assert [line["client_response"] for line in lines] == [True]
+
+
+def test_the_thread_says_which_file_is_already_placed(world: FakeStore) -> None:
+    """After a reload and for anyone else, by the file's id: of two files with one name only the placed one says so."""
+
+    engagement = engagement_with_gas(world)
+    raise_request(engagement)
+    first, first_id = reply_file(engagement, data=PDF)
+    second, second_id = reply_file(engagement, data=PDF + b"\n%second")
+
+    def files() -> dict[str, dict]:
+        thread = call("GET", f"{BASE}/{engagement}/requests/ASK-1/thread", "a_member")
+        assert thread.status_code == 200, thread.text
+        return {f["id"]: f for r in thread.json()["replies"] for f in r["files"]}
+
+    assert "placed" not in files()[first_id] and "placed" not in files()[second_id]
+    saved = save(engagement, first, first_id, {"folder_key": GAS_KENT})
+    assert saved.status_code == 201, saved.text
+    found = files()
+    assert "placed" not in found[second_id]
+    placed = found[first_id]["placed"]
+    assert (placed["action"], placed["documentId"]) == ("saved", saved.json()["document_id"])
+    assert placed["folderPath"] == saved.json()["folder_path"]
+    assert (placed["replacedName"], placed["replacedDocumentId"], placed["setAside"]) == (None, None, 0)
+
+    replaced = replace(engagement, second, second_id, saved.json()["document_id"])
+    assert replaced.status_code == 201, replaced.text
+    placed = files()[second_id]["placed"]
+    assert (placed["action"], placed["replacedName"]) == ("replaced", "modesto_gas_aug_2025.pdf")
+    assert placed["replacedDocumentId"] == saved.json()["document_id"]

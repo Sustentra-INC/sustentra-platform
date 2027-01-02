@@ -437,11 +437,14 @@ def suggestions(*, loaded: Loaded, settings: Mapping[str, Any] | None, decisions
 # --- what a save or a replace writes --------------------------------------------------------------
 def origin_record(action: str, *, ask_id: str, reply_id: str, file_id: str, user_id: str, user_name: str, at: str,
                   folder_key: str, folder_name: str | None = None, replaced_document_id: str | None = None,
-                  old_accepted_values_set_aside: int | None = None) -> dict[str, Any]:
+                  old_accepted_values_set_aside: int | None = None, folder_path: Sequence[str] = (),
+                  replaced_name: str | None = None) -> dict[str, Any]:
     return {"kind": ro.ORIGIN_KIND, "action": action, "ask_id": ask_id, "reply_id": reply_id, "file_id": file_id,
             ro.LISTED_UNTIL_OPENED: True,
             "saved_by": user_id, "saved_by_name": user_name, "saved_at": at, "folder_key": folder_key,
             **({"folder_name": folder_name} if folder_name else {}),
+            **({"folder_path": list(folder_path)} if folder_path else {}),
+            **({"replaced_name": replaced_name} if replaced_name else {}),
             **({"replaced_document_id": replaced_document_id} if replaced_document_id else {}),
             **({"old_accepted_values_set_aside": old_accepted_values_set_aside}
                if old_accepted_values_set_aside is not None else {})}
