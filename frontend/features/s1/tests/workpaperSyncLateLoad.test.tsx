@@ -214,6 +214,25 @@ describe("a Verification save that failed (H1)", () => {
 });
 
 describe("reading the findings again (PRO-198)", () => {
+  it("drops the answer when another engagement was opened meanwhile", async () => {
+    const answer = (id: string, sentence: string) => ({ asks: [], examinations: {}, documents: {}, findings: [{ id, sentence }] }) as unknown as SavedWorkpaper;
+    let late!: (loaded: SavedWorkpaper) => void;
+    vi.mocked(loadWorkpaper).mockReset();
+    vi.mocked(saveWorkpaperItem).mockReset();
+    vi.mocked(loadWorkpaper)
+      .mockResolvedValueOnce(answer("A1", "Of the first"))
+      .mockReturnValueOnce(new Promise((resolve) => (late = resolve)))
+      .mockResolvedValueOnce(answer("B1", "Of the second"));
+    const { result, rerender } = renderHook(({ id }) => useSynced(id), { initialProps: { id: "ENG-1" } });
+    await waitFor(() => expect(result.current.sync.loaded).toBe(true));
+    act(() => result.current.sync.reloadFindings());
+    rerender({ id: "ENG-2" });
+    await waitFor(() => expect(result.current.store.findings.map((f) => f.sentence)).toEqual(["Of the second"]));
+    await act(async () => late(answer("A1", "Of the first")));
+    expect(result.current.store.findings.map((f) => f.sentence)).toEqual(["Of the second"]);
+    expect(saveWorkpaperItem).not.toHaveBeenCalled();
+  });
+
   it("takes what someone else registered and keeps an edit the server does not have", async () => {
     const finding = (id: string, sentence: string) => ({ id, dataPointId: "vr:x", dataPointLabel: "X", sentence, cause: "c", magnitude: "", status: "open", withClientSince: null });
     const saved = (findings: ReturnType<typeof finding>[]) => ({ asks: [], examinations: {}, documents: {}, findings });

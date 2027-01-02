@@ -171,6 +171,7 @@ export function useWorkpaperSync({
     if (readyFor !== engagementId) return setAttempt((n) => n + 1);
     loadWorkpaper(engagementId).then(
       ({ findings: stored }) => {
+        if (first.current?.engagementId !== engagementId) return; // another engagement is open now
         setLoadProblem(null);
         const now = current.current;
         const mine = now.findings.filter((f) => saved.current.get(`finding|${f.id}`) !== signature("finding", f));
