@@ -2362,7 +2362,9 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
             # the source says why the line is below 100% when only the sites left out make it so
             if left and (len(left) == len(found_shares) or not inputs.consolidation_basis):
                 bucket.share_source = left[0].source
-            bucket.unmapped = bool(found_shares) and all(r.unmapped for _, r in found_shares)
+            # a line has no share when no bill it counts has one: a bill of a site left out gives it none
+            counted = [r for c, r in found_shares if id(c.record) not in builder.left_bills]
+            bucket.unmapped = bool(counted) and all(r.unmapped for r in counted)
             control = (inputs.consolidation_basis or {}).get("approach") in basis.CONTROL
             loose = [c.record.label for c, _ in found_shares
                      if control and getattr(placements.get(id(c.record)), "facility", None) is None]

@@ -757,3 +757,20 @@ def test_a_left_out_steam_bill_leaves_no_figure_of_zero() -> None:
     both = recalculated([counted, steam(500, "Reno Depot")])
     assert alone["scope_totals"]["scope2_location"] is None
     assert both["scope_totals"]["scope2_location"] is None  # was 0.0
+
+
+@pytest.mark.parametrize("kind", ["CT-S2-ELEC", "CT-S1-FUELQTY", "CT-S1-MOBFUEL", "CT-S1-REFRSVC"])
+def test_a_bill_naming_no_facility_reads_as_without_the_site_left_out(kind: str) -> None:
+    def one(site: str) -> tuple[str, dict[str, Any]]:
+        if kind == "CT-S2-ELEC":
+            return kind, bill(500 if not site else 100, site)
+        record = {"CT-S1-FUELQTY": _gas(500, "MMBtu"), "CT-S1-MOBFUEL": _fill(500, "2025-05-01"),
+                  "CT-S1-REFRSVC": _refrigerant("R-410A", "2025-05-01", added=10)}[kind]
+        return kind, {**record, "facility_name": (site or None, None)}
+
+    held = engagement(excluded=[RENO], approach=EQUITY)
+    alone, _ = same_figures([one("")], [one("Reno Depot")], held=held)
+    for docs, left in (([one("")], 0), ([one(""), one("Reno Depot")], 1)):
+        lines = worked(docs, held, left)["calculation_lines"]
+        # "not reported", never a share of 0% made out of the bill on the site left out
+        assert [(ln["share_unmapped"], ln["consolidated_share_pct"]) for ln in lines] == [(True, None)], alone["asks"]
