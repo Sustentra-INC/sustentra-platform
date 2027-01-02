@@ -114,6 +114,7 @@ export function CalculationDrawer({
   detail,
   head,
   wide = false,
+  most = false,
   readOnly = false,
   returnTo,
 }: {
@@ -129,6 +130,8 @@ export function CalculationDrawer({
   detail?: (line: ResultLine, tools: { registerFinding?: () => void }) => ReactNode | null;
   head: PanelHead | null;
   wide?: boolean;
+  /** Most of the screen (sheet F21). */
+  most?: boolean;
   readOnly?: boolean;
   /** What opened the panel: the keyboard goes back there when it closes. */
   returnTo: () => HTMLElement | null;
@@ -192,7 +195,7 @@ export function CalculationDrawer({
     <aside
       ref={panelRef}
       tabIndex={-1}
-      className={`s1-vw-panel s1-vw-panel--most${wide ? " s1-vw-panel--wide" : ""}${panelSize.maximized ? " is-maximized" : ""}`}
+      className={`s1-vw-panel${most ? " s1-vw-panel--most" : ""}${wide ? " s1-vw-panel--wide" : ""}${panelSize.maximized ? " is-maximized" : ""}`}
       aria-label={`${BOX_CRUMB[line.box]} · ${line.activity}`}
       style={panelSize.width === null ? undefined : ({ "--vw-panel-w": `${panelSize.width}px` } as CSSProperties)}
     >

@@ -13,8 +13,10 @@ import { signaturesOf, signoffKey, type Signature, type SignoffState } from "../
 export interface Figures {
   reported: number | null;
   recomputed: number | null;
-  /** Σ |Recomputed − Reported| of the lines beneath that have both; null where none has. */
+  /** Σ |Recomputed − Reported| of the lines beneath; null where one of them lacks either. */
   absolute: number | null;
+  /** The server calls this total incomplete: its figures show, and nothing is compared with them. */
+  partial?: boolean;
 }
 
 export const NO_FIGURES: Figures = { reported: null, recomputed: null, absolute: null };
@@ -30,12 +32,6 @@ export function sumAll(values: (number | null)[]): number | null {
   return total;
 }
 
-/** The sum of what there is; null when there is nothing. */
-function sumAny(values: (number | null)[]): number | null {
-  const held = values.filter((v): v is number => v !== null);
-  return held.length ? held.reduce((total, v) => total + v, 0) : null;
-}
-
 /** Two figures that are the same but for the order they were added in. */
 export const sameTonnes = (a: number, b: number) => Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
 
@@ -49,17 +45,19 @@ export function addFigures(parts: Figures[]): Figures {
   return {
     reported: sumAll(parts.map((p) => p.reported)),
     recomputed: sumAll(parts.map((p) => p.recomputed)),
-    absolute: sumAny(parts.map((p) => p.absolute)),
+    absolute: sumAll(parts.map((p) => p.absolute)),
+    ...(parts.some((p) => p.partial) ? { partial: true } : {}),
   };
 }
 
 export type DifferenceMode = "net" | "absolute";
 
 export function differenceOf(row: Figures, mode: DifferenceMode): number | null {
-  if (row.reported === null || row.recomputed === null) return null;
-  if (mode === "net") return row.recomputed - row.reported;
-  // Never 0 for two figures that differ (the lines that would show it lack a value).
-  return row.absolute === 0 && !sameTonnes(row.reported, row.recomputed) ? null : row.absolute;
+  if (row.partial || row.reported === null || row.recomputed === null) return null;
+  const net = row.recomputed - row.reported;
+  if (mode === "net") return net;
+  // The lines' absolute differences cannot come to less than |Net|: where they do, the lines are not all of the row.
+  return row.absolute !== null && (row.absolute >= Math.abs(net) || sameTonnes(row.absolute, Math.abs(net))) ? row.absolute : null;
 }
 
 /* ---------------------------------- the % columns ---------------------------------- */
@@ -107,6 +105,7 @@ export function formulaOf(column: PercentColumn): string {
 
 /** The cell as a fraction; null where a value it needs is missing or the denominator is 0. */
 export function percentOf(column: PercentColumn, row: Figures, total: Figures, mode: DifferenceMode): number | null {
+  if (row.partial || (total.partial && column.den === "total_recomputed")) return null;
   const num = column.num === "difference" ? differenceOf(row, mode) : row[column.num];
   const of = column.den.startsWith("row_") ? row : total;
   const den = column.den.endsWith("_reported") ? of.reported : of.recomputed;
@@ -171,6 +170,8 @@ export interface LineRow {
   /** The recalculation's line: its panel. Null for a line the tree lists and the recalculation does not: nothing to open. */
   line: CalculationLine | null;
   locked: boolean;
+  /** Not in scope by a tree that has since failed to re-read: nothing is said of the line. */
+  unknown?: boolean;
   /** The standing Accept, when the line has one that needs no review again. */
   signature: Signature | null;
   figures: Figures;
@@ -188,6 +189,7 @@ export interface CategoryRow {
   category: string;
   name: string;
   locked: boolean;
+  unknown?: boolean;
   level2s: Level2Row[];
   figures: Figures;
   count: AcceptedCount;
@@ -208,6 +210,7 @@ export function acceptedBy(states: ReadonlyMap<string, SignoffState> | undefined
 /** The Total (mtCO₂e) the line's panel shows; null where it shows none. */
 export function lineTotal(line: CalculationLine): number | null {
   const noFactor = line.counts_toward === "stationary" && (line.failed_runs ?? []).some((f) => f.no_factor);
+  if (line.flags?.includes("refrigerant_gwp_needed")) return null;
   if (line.smb?.mixed || (noFactor && (line.results?.total_co2e_t ?? null) === null)) return null;
   return line.results?.total_co2e_t ?? null;
 }
@@ -228,7 +231,9 @@ export const CATEGORY_NAMES: Record<string, string> = {
 export function scope1Rows(
   tree: EvidenceTree | null,
   calcLines: CalculationLine[],
-  states: ReadonlyMap<string, SignoffState> | undefined
+  states: ReadonlyMap<string, SignoffState> | undefined,
+  /** The tree's last read failed and this is the one before: its "not in scope" is no longer known to hold. */
+  oldTree = false
 ): ScopeRows {
   const byKey = new Map(calcLines.map((l) => [l.key, l]));
   const scopes = tree?.blocks?.supporting?.scopes ?? [];
@@ -237,13 +242,16 @@ export function scope1Rows(
 
   const row = (key: string, name: string, locked: boolean): LineRow => {
     const line = byKey.get(key) ?? null;
-    const off = locked || (line !== null && isLockedLine(line));
+    const stub = line !== null && isLockedLine(line);
+    const off = locked || stub;
+    const unknown = oldTree && locked && !stub;
     const signature = off || !line ? null : acceptedBy(states, key);
     return {
       key,
       name,
-      line: off ? null : line,
+      line: off && !(unknown && line) ? null : line,
       locked: off,
+      ...(unknown ? { unknown } : {}),
       signature,
       figures: off ? NO_FIGURES : ownFigures(line?.reported_total_co2e_t ?? null, line && signature ? lineTotal(line) : null),
     };
@@ -289,7 +297,10 @@ export function scope1Rows(
   });
   const categories = [...drafts.values()].map((d): CategoryRow => {
     const level2s = [...d.level2s].map(([id, item]) => ({ id, name: item.name, lines: item.lines, ...summed(item.lines) }));
-    return { category: d.category, name: d.name, locked: d.locked, level2s, ...summed(level2s.flatMap((l) => l.lines)) };
+    // The recalculation's own stubs still say it: every line of the category is one.
+    const held = level2s.flatMap((l) => l.lines);
+    const unknown = oldTree && d.locked && !(held.length && held.every((l) => l.locked && !l.unknown));
+    return { category: d.category, name: d.name, locked: d.locked, ...(unknown ? { unknown } : {}), level2s, ...summed(level2s.flatMap((l) => l.lines)) };
   });
   return { categories, ...summed(categories.flatMap((c) => c.level2s.flatMap((l) => l.lines))) };
 }

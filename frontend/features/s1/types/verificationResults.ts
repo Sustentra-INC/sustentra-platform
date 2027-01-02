@@ -57,6 +57,8 @@ export interface ResultBoxTotal {
   material?: boolean;
   /** Live results: open work leaves this total a lower bound. */
   partial?: boolean;
+  /** The server's "Partial: at least …" sentence, also where the box says something else first. */
+  partialNote?: string;
 }
 
 /**

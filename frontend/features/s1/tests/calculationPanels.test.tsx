@@ -1077,3 +1077,26 @@ describe("PRO-163: a click anywhere on a calculation line's row opens it", () =>
     expect(open()).not.toBe(before);
   });
 });
+
+describe("Verification when the tree cannot be read again", () => {
+  it("drops the accepted counts it had from the tree read before", async () => {
+    responses.byPath["/engagements/ENG-1/evidence-tree"] = { blocks: { supporting: { scopes: [] } } };
+    const { store, view } = renderScreen();
+    const boxes = await screen.findByRole("region", { name: "Reported vs recomputed" });
+    expect(boxes.textContent).toContain("accepted");
+    responses.byPath["/engagements/ENG-1/evidence-tree"] = new Error("down");
+    view.rerender(<BackendVerificationResults engagement={ENGAGEMENT} store={store.current} onSaveInputs={async () => {}} onError={() => false} revision={1} />);
+    await waitFor(() => expect(screen.getByRole("region", { name: "Reported vs recomputed" }).textContent).not.toContain("accepted"));
+    delete responses.byPath["/engagements/ENG-1/evidence-tree"];
+  });
+
+  it("keeps a Scope 2 row's panel at its usual width, and a Scope 1 line's near full", async () => {
+    renderScreen();
+    const region = await screen.findByRole("region", { name: "Reported vs recomputed" });
+    openScope1(region, "Stationary combustion");
+    expect(document.querySelector(".s1-vw-panel")!.className).toContain("s1-vw-panel--most");
+    openScope2(region);
+    fireEvent.click(within(region).getAllByRole("button", { name: "Electricity" })[0]!);
+    expect(document.querySelector(".s1-vw-panel")!.className).not.toContain("s1-vw-panel--most");
+  });
+});

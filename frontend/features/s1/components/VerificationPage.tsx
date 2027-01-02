@@ -24,6 +24,7 @@ import {
   readPrefs,
   sameTonnes,
   scope1Rows,
+  sumAll,
   withCategories,
   writePrefs,
   type AcceptedCount,
@@ -101,6 +102,8 @@ export interface VerificationPageProps {
   rowExtras?: Record<string, RowExtra>;
   /** The tree could not be read and none is held: Scope 1's rows are the lines alone and may not be all of them. */
   rowsIncomplete?: boolean;
+  /** The tree's last read failed and the rows are the one before: counts and its "not in scope" show —. */
+  treeOld?: boolean;
 }
 
 /** The open panel: the row it totals in and, for a Scope 1 line, that line. */
@@ -129,13 +132,14 @@ export function VerificationPage({
   readOnly = false,
   rowExtras,
   rowsIncomplete = false,
+  treeOld = false,
 }: VerificationPageProps) {
   const signOffs = useContext(SignOffContext);
   const userId = useContext(NotesContext)?.me.userId ?? null;
   // Sign-offs not read (still loading, or the read failed): nothing is known to be accepted, and nothing is counted.
   const states = signOffs?.unread ? undefined : signOffs?.states;
-  const countsUnknown = Boolean(signOffs?.unread) || rowsIncomplete;
-  const scope1 = useMemo(() => scope1Rows(tree, calcLines, states), [tree, calcLines, states]);
+  const countsUnknown = Boolean(signOffs?.unread) || rowsIncomplete || treeOld;
+  const scope1 = useMemo(() => scope1Rows(tree, calcLines, states, treeOld), [tree, calcLines, states, treeOld]);
   /** The server's row for a Scope 1 category: the company's category figure, and the panel of its records. */
   const serverRow = (category: string) => lines.find((l) => l.id === `s1-${category}`);
   const hasPanel = (l: ResultLine) => l.facilities !== null || Boolean(opens?.has(l.id));
@@ -218,13 +222,28 @@ export function VerificationPage({
   const accounts = (sum: number | null, server: ResultLine["recomputed"]) => sum === null || (server !== undefined && server !== null && sameTonnes(sum, server));
   const s1Live = boxOf("scope1").live;
   const s1Sum = rowsIncomplete || (s1Live && !accounts(scope1.figures.recomputed, s1Live.recomputed)) ? null : scope1.figures.recomputed;
-  const s1Total: Figures = { reported: s1Live?.reported ?? null, recomputed: s1Sum, absolute: s1Sum === null ? null : scope1.figures.absolute };
+  // The server calls its total incomplete: it is shown and not compared (the note under the table says why).
+  const s1Partial = Boolean(s1Live?.partial || s1Live?.state?.label === "Incomplete");
+  // A category with the company's figure and no line has no differences of its own to add.
+  const unlined = categories.some((c) => !c.locked && c.count.total === 0 && Boolean(serverRow(c.category)?.reported));
+  const s1Total: Figures = {
+    reported: s1Live?.reported ?? null,
+    recomputed: s1Sum,
+    absolute: s1Sum === null || unlined ? null : scope1.figures.absolute,
+    ...(s1Partial ? { partial: true } : {}),
+  };
+  const s1Notes = [...(s1Live?.notes ?? [])];
+  if (s1Partial) {
+    const why = s1Live?.state?.detail;
+    if (why) s1Notes.push(why);
+    if (s1Live?.state?.label !== "Incomplete" && s1Live?.partialNote && !s1Notes.includes(s1Live.partialNote)) s1Notes.push(s1Live.partialNote);
+  }
 
   /** A category's figures: Reported is the company's own for the category; Recomputed its lines', when they are all it counts. */
   const categoryFigures = (category: CategoryRow): Figures => {
     const server = serverRow(category.category);
     const recomputed = server && !accounts(category.figures.recomputed, server.recomputed) ? null : category.figures.recomputed;
-    return { reported: server?.reported ?? null, recomputed, absolute: recomputed === null ? null : category.figures.absolute };
+    return { reported: server?.reported ?? null, recomputed, absolute: recomputed === null ? null : category.figures.absolute, ...(server?.inconclusive ? { partial: true } : {}) };
   };
 
   /** Inventory totals on one Scope 2 basis: Scope 1 as its box has it, Scope 2 as the server does, unless still open. */
@@ -232,8 +251,9 @@ export function VerificationPage({
     const { live, rows } = boxOf(boxKey);
     const recomputed = !live || live.locked || live.partial ? null : live.recomputed;
     const compared = Boolean(live && live.reported !== null && recomputed !== null && !live.state);
-    const apart = rows.filter((r) => !r.notReported && r.difference !== null).map((r) => Math.abs(r.difference!));
-    const absolute = compared && apart.length ? apart.reduce((a, b) => a + b, 0) : null;
+    // Every reported row's difference, or none: a row without one (a total-only basis) would leave the sum short.
+    const apart = rows.filter((r) => !r.notReported).map((r) => (r.difference === null ? null : Math.abs(r.difference)));
+    const absolute = compared ? sumAll(apart) : null;
     const two: Figures = { reported: live?.reported ?? null, recomputed, absolute };
     return { one: s1Total, two, total: addFigures([s1Total, two]), live };
   };
@@ -259,6 +279,8 @@ export function VerificationPage({
         detail={detail ? (line, tools) => detail(line, tools, lineKey) : undefined}
         head={detailHead?.(row) ?? null}
         wide={opens?.has(row.id)}
+        // The sheet's near-full width is for a Scope 1 line; Scope 2's and Biogenic's panels keep theirs.
+        most={row.box === "scope1"}
         readOnly={readOnly}
         returnTo={() => page.current?.querySelector<HTMLElement>('.s1-vw-rowbtn[aria-pressed="true"]') ?? null}
       />
@@ -293,7 +315,7 @@ export function VerificationPage({
       <tr key={line.key} className={`s1-vw-row s1-vp-line${selectedHere ? " is-selected" : ""}${open ? "" : " is-unreported"}`} onClick={open ? rowClick(open) : undefined}>
         <th scope="row" className="s1-vp-name s1-vp-name--3">
           <span className="s1-vw-named">
-            {line.locked ? <IconLock size={16} aria-hidden /> : null}
+            {line.locked && !line.unknown ? <IconLock size={16} aria-hidden /> : null}
             {open ? (
               <button className="s1-vw-rowbtn" type="button" aria-pressed={selectedHere} onClick={open}>
                 {line.name}
@@ -304,7 +326,9 @@ export function VerificationPage({
             {line.signature ? <AcceptedIcon signature={line.signature} /> : null}
           </span>
         </th>
-        {line.locked ? (
+        {line.unknown ? (
+          <UnknownCells prefs={prefs} />
+        ) : line.locked ? (
           <LockedCells prefs={prefs} />
         ) : (
           <FigureCells figures={line.figures} total={s1Total} prefs={prefs} tolerancePct={tolerancePct} />
@@ -314,7 +338,7 @@ export function VerificationPage({
   };
 
   /** A category or Level 2 row: a click folds what is under it. */
-  const foldRow = (id: string, level: 1 | 2, name: string, of: { figures: Figures; count: AcceptedCount }, locked = false, panel?: ResultLine) => {
+  const foldRow = (id: string, level: 1 | 2, name: string, of: { figures: Figures; count: AcceptedCount }, locked = false, panel?: ResultLine, unknown = false) => {
     const prefs = prefsOf("scope1");
     const open = openRows.has(id);
     const flip = () => toggle(setOpenRows, id);
@@ -335,10 +359,12 @@ export function VerificationPage({
                 {name}
               </button>
             )}
-            {locked ? <IconLock size={16} aria-hidden /> : level === 1 ? count(of.count) : null}
+            {locked && !unknown ? <IconLock size={16} aria-hidden /> : level === 1 ? count(of.count) : null}
           </span>
         </th>
-        {locked ? (
+        {unknown ? (
+          <UnknownCells prefs={prefs} />
+        ) : locked ? (
           <LockedCells prefs={prefs} />
         ) : (
           // Level 2 has no figure of the company's own: never a sum of its lines'.
@@ -374,7 +400,7 @@ export function VerificationPage({
               const panel = !category.locked && noLine && server && hasPanel(server) ? server : undefined;
               return (
                 <Fragment key={category.category}>
-                  {foldRow(category.category, 1, category.name, { figures: categoryFigures(category), count: category.count }, category.locked, panel)}
+                  {foldRow(category.category, 1, category.name, { figures: categoryFigures(category), count: category.count }, category.locked, panel, category.unknown)}
                   {panel || openRows.has(category.category) ? (
                     <>
                       {extra ? <InputsRow cols={columnsOf(prefsOf("scope1"))} node={extra.node} /> : null}
@@ -382,7 +408,7 @@ export function VerificationPage({
                         const id = `${category.category}|${level2.id}`;
                         return (
                           <Fragment key={id}>
-                            {foldRow(id, 2, level2.name, level2, category.locked)}
+                            {foldRow(id, 2, level2.name, level2, category.locked, undefined, category.unknown)}
                             {openRows.has(id) ? level2.lines.map(lineRow) : null}
                           </Fragment>
                         );
@@ -402,11 +428,11 @@ export function VerificationPage({
           </tbody>
         </table>
       </div>
-      {s1Live?.excludesLocked?.length || s1Live?.notes?.length || s1Live?.countedAsZero?.length ? (
+      {s1Live?.excludesLocked?.length || s1Notes.length || s1Live?.countedAsZero?.length ? (
         <div className="s1-vw-box__lines">
-          <ExcludesLockedNote names={s1Live.excludesLocked} />
-          {s1Live.notes?.map((text) => <span key={text}>{text}</span>)}
-          <CountedAsZeroNote labels={s1Live.countedAsZero} />
+          <ExcludesLockedNote names={s1Live?.excludesLocked} />
+          {s1Notes.map((text) => <span key={text}>{text}</span>)}
+          <CountedAsZeroNote labels={s1Live?.countedAsZero} />
         </div>
       ) : null}
     </Box>
@@ -593,6 +619,20 @@ function LockedCells({ prefs }: { prefs: TablePrefs }) {
     <td colSpan={columnsOf(prefs) - 1} className="s1-muted">
       {NOT_IN_SCOPE_FOR_ENGAGEMENT}
     </td>
+  );
+}
+
+/** A row whose "not in scope" came from a tree that has since failed to re-read. */
+function UnknownCells({ prefs }: { prefs: TablePrefs }) {
+  return (
+    <>
+      {Array.from({ length: columnsOf(prefs) - 2 }, (_, i) => (
+        <td key={i} className="s1-vw-num">
+          {empty}
+        </td>
+      ))}
+      <td />
+    </>
   );
 }
 

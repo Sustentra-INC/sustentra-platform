@@ -130,7 +130,7 @@ export function BackendVerificationResults({
   const { show: flash, toast } = useToast();
   const [reference, setReference] = useState<RecalculationReference | null>(null);
   // Supporting documents' tree: Scope 1's rows. The last one read, held through a re-read that fails.
-  const [tree, setTree] = useState<{ engagementId: string; rows: EvidenceTree } | null>(null);
+  const [tree, setTree] = useState<{ engagementId: string; rows: EvidenceTree; failed?: boolean } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -157,6 +157,7 @@ export function BackendVerificationResults({
       .then(([next, ref, rows]) => {
         if (!live) return;
         if (rows) setTree({ engagementId, rows });
+        else setTree((held) => (held ? { ...held, failed: true } : held));
         setResult(next);
         setReference(ref);
         setLoadError(null);
@@ -330,6 +331,7 @@ export function BackendVerificationResults({
       gasRows={live.gasRows}
       tree={tree?.engagementId === engagementId ? tree.rows : null}
       rowsIncomplete={tree?.engagementId !== engagementId}
+      treeOld={Boolean(tree?.failed && tree.engagementId === engagementId)}
       calcLines={result.calculation_lines ?? []}
       tolerancePct={result.tolerance_pct}
       basis={resultsBasis(result)}

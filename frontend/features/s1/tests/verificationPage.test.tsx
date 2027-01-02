@@ -9,6 +9,9 @@ import type { SignoffState } from "../api/signoffs";
 import { SignOffContext, type SignOffContextValue } from "../components/SignOff";
 import { openScope2 } from "./scope1";
 import { VerificationPage } from "../components/VerificationPage";
+import { liveResultsFromRecalculation } from "../adapters/recalculationResultsAdapter";
+import type { Recalculation } from "../api/recalculation";
+import liveExample from "./fixtures/recalculationLive.json";
 import {
   addFigures,
   DEFAULT_PREFS,
@@ -18,6 +21,7 @@ import {
   percentOf,
   prefsKey,
   readPrefs,
+  lineTotal,
   scope1Rows,
 } from "../utils/verificationPage";
 import type { ResultLine } from "../types/verificationResults";
@@ -301,9 +305,105 @@ describe("figures the rows cannot account for", () => {
     expect(row("Scope 1 total").slice(0, 3)).toEqual(["300", "—", "—"]);
   });
 
-  it("never shows an Absolute difference of 0 on the total where Reported and Recomputed differ", () => {
-    const equal = ownFigures(100, 100);
-    expect(differenceOf({ ...addFigures([equal]), recomputed: 150 }, "absolute")).toBeNull();
-    expect(differenceOf(addFigures([equal]), "absolute")).toBe(0);
+  it("keeps the Absolute difference where the lines give all of it, through float noise", () => {
+    expect(differenceOf({ reported: 100, recomputed: 100, absolute: 20 }, "absolute")).toBe(20);
+    expect(differenceOf({ reported: 100, recomputed: 100.3, absolute: 0.29999999999999716 }, "absolute")).not.toBeNull();
+    expect(differenceOf(addFigures([ownFigures(100, 100)]), "absolute")).toBe(0);
+  });
+});
+
+describe("never a partial difference, and nothing compared with an incomplete total", () => {
+  beforeEach(() => window.localStorage.clear());
+
+  type Total = NonNullable<React.ComponentProps<typeof VerificationPage>["boxTotals"]>;
+  const server = (reported: number, recomputed: number): ResultLine => ({ id: "s1-stationary", box: "scope1", activity: "Stationary combustion", noBoundaryShare: true, facilities: null, reported, recomputed });
+  const energy = (reported: number | null, recomputed: number): ResultLine => ({
+    id: "s2l-electricity", box: "scope2_location", activity: "Electricity", noBoundaryShare: true, reported, recomputed,
+    facilities: [{ facilityId: "a", facility: "Plant", reported: null, recomputed, steps: [], cause: "" }],
+  });
+
+  function Page({ calcLines, totals, lines, treeOld, tree: rows = null }: { calcLines: CalculationLine[]; totals: Total; lines: ResultLine[]; treeOld?: boolean; tree?: EvidenceTree | null }) {
+    const store = useVerificationStore();
+    const value = { states: accepted(calcLines.map((l) => l.key)), readOnly: null, post: vi.fn(), onState: vi.fn(), refresh: vi.fn(), onArchived: vi.fn(), onEngagementGone: vi.fn(), onForbidden: vi.fn() } as unknown as SignOffContextValue;
+    return (
+      <SignOffContext.Provider value={value}>
+        <VerificationPage engagementId="E" lines={lines} boxTotals={totals} tree={rows} treeOld={treeOld} calcLines={calcLines} tolerancePct={5} store={store} />
+      </SignOffContext.Provider>
+    );
+  }
+  const box = (id: string) => document.querySelector<HTMLElement>(`[data-box="${id}"]`)!;
+  // Inventory totals has a table per Scope 2 basis: the location-based one is first.
+  const row = (id: string, name: string) => [...within(id === "inventory" ? box(id).querySelector("table")! : box(id)).getAllByText(name).at(-1)!.closest("tr")!.querySelectorAll("td")].slice(0, 4).map((c) => c.textContent);
+  const absolute = (id: string) => {
+    fireEvent.click(within(box(id)).getAllByRole("button", { name: /^Difference/ })[0]!);
+    fireEvent.click(screen.getByRole("radio", { name: "Absolute" }));
+  };
+
+  it.each([
+    ["the total says more than the lines", [calc("a", 50, 50), calc("b", 50, 50)], 150, 100],
+    ["one line has no Reported value", [calc("a", 50, 60), calc("b", null, 50)], 60, 110],
+    ["the lines differ by 1 and the totals by 50", [calc("a", 50, 51), calc("b", 50, 50)], 151, 101],
+  ])("shows — for Absolute on a higher row where %s", (_, calcLines, reported, recomputed) => {
+    render(<Page calcLines={calcLines} lines={[server(reported, recomputed)]} totals={{ scope1: { reported, recomputed, material: true } }} />);
+    absolute("scope1");
+    expect(row("scope1", "Scope 1 total")[2]).toBe("—");
+    expect(row("scope1", "Stationary combustion")[2]).toBe("—");
+  });
+
+  it("shows — for Absolute in Inventory totals where Scope 2 has only a total", () => {
+    render(<Page calcLines={[calc("a", 100, 101)]} lines={[server(100, 101), energy(null, 300)]} totals={{ scope1: { reported: 100, recomputed: 101, material: false }, scope2_location: { reported: 200, recomputed: 300, material: true } }} />);
+    absolute("inventory");
+    expect(row("inventory", "Scope 2, location-based")[2]).toBe("—");
+    expect(row("inventory", "Total")[2]).toBe("—");
+  });
+
+  it.each([
+    ["a missing reported total says first", { label: "Reported total not entered", detail: "Accept the client's reported total." }],
+    ["the box is Incomplete", { label: "Incomplete", detail: "Open work on process sources." }],
+  ])("shows an incomplete total without comparing it, and the server's sentence under the table (%s)", (_, state) => {
+    const partialNote = "Partial: at least 185 tCO₂e while process sources is open.";
+    render(
+      <Page
+        calcLines={[calc("a", 100, 105), calc("b", 100, 80)]}
+        lines={[server(200, 185), energy(300, 300)]}
+        totals={{ scope1: { reported: 200, recomputed: 185, material: true, partial: true, partialNote, state: { tone: "open", ...state } }, scope2_location: { reported: 300, recomputed: 300, material: false } }}
+      />
+    );
+    expect(row("scope1", "Scope 1 total")).toEqual(["200", "185", "—", "—"]);
+    expect(row("inventory", "Scope 1")).toEqual(["200", "185", "—", "—"]);
+    expect(row("inventory", "Total")).toEqual(["500", "485", "—", "—"]);
+    expect(box("scope1").querySelector(".s1-vw-box__lines")!.textContent).toContain(state.label === "Incomplete" ? state.detail : partialNote);
+    absolute("scope1");
+    expect(row("scope1", "Scope 1 total")[2]).toBe("—");
+  });
+
+  it("keeps the server's partial sentence when another state comes first", () => {
+    const recalculation = structuredClone(liveExample) as unknown as Recalculation;
+    const node = recalculation.rollup!.nodes.scope1_total!;
+    expect(node.status).toBe("partial");
+    recalculation.rollup!.final_outputs.find((o) => o.key === "scope1_total")!.reported = null;
+    const total = liveResultsFromRecalculation(recalculation).boxTotals.scope1!;
+    expect(total.partialNote).toMatch(/^Partial: at least .* open\.$/);
+  });
+
+  it("shows — , never 0, for a refrigerant line whose GWP is still needed", () => {
+    const needed = calc("r454b", null, 0, { category: "fugitive" as CalculationLine["category"], counts_toward: "fugitive" as CalculationLine["counts_toward"], level2: "R-454B", level2_key: "r454b", flags: ["refrigerant_gwp_needed"] });
+    expect(lineTotal(needed)).toBeNull();
+    render(<Page calcLines={[needed]} lines={[]} totals={{ scope1: { reported: 50, recomputed: 0, material: true, partial: true } }} />);
+    fireEvent.click(within(box("scope1")).getByRole("button", { name: "Fugitive emissions" }));
+    fireEvent.click(within(box("scope1")).getByRole("button", { name: "R-454B" }));
+    for (const name of ["r454b", "Fugitive emissions", "Scope 1 total"]) expect(row("scope1", name).slice(1), name).toEqual(["—", "—", "—"]);
+  });
+
+  it("says nothing of counts or \"not in scope\" from a tree that failed to re-read", () => {
+    const locked = tree([{ category: "mobile", categoryLabel: "Mobile combustion", level2: "diesel", label: "Diesel", lines: [{ key: "t", label: "Truck" }] }]);
+    (locked.blocks!.supporting!.scopes[0]!.categories[0] as { locked?: boolean }).locked = true;
+    const view = render(<Page calcLines={[]} lines={[]} totals={{}} tree={locked} />);
+    expect(box("scope1").textContent).toContain("Not in scope");
+    view.unmount();
+    render(<Page calcLines={[]} lines={[]} totals={{}} tree={locked} treeOld />);
+    expect(box("scope1").textContent).not.toContain("Not in scope");
+    expect(box("scope1").textContent).not.toMatch(/accepted|\d of \d/);
+    expect(row("scope1", "Mobile combustion")).toEqual(["—", "—", "—", "—"]);
   });
 });

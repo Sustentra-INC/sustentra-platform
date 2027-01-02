@@ -879,6 +879,10 @@ function boxTotal(result: Recalculation, spec: (typeof BOX_SPECS)[number]): Resu
   const locked = Boolean(out?.locked || node.locked);
   const excludes = out?.excludesLocked.length ? out.excludesLocked : node.excludesLocked;
   const waiting = locked ? null : awaitingMethodology(result, spec.sources);
+  const partialNote =
+    node.status === "partial" && open.length && node.co2e !== null
+      ? `Partial: at least ${formatTonnes(node.co2e)} tCO₂e while ${listed(open.map((s) => SOURCE_WORDS[s]))} ${open.length === 1 ? "is" : "are"} open.`
+      : undefined;
   let state: ResultState | undefined;
   let held: ResultState | null;
   if (locked) state = LOCKED_STATE;
@@ -914,7 +918,7 @@ function boxTotal(result: Recalculation, spec: (typeof BOX_SPECS)[number]): Resu
       detail: "Accept the client's reported total on its summary document in Supporting documents to compare it.",
     };
   } else if (node.status === "partial" && open.length) {
-    notes.unshift(`Partial: at least ${formatTonnes(node.co2e)} tCO₂e while ${listed(open.map((s) => SOURCE_WORDS[s]))} ${open.length === 1 ? "is" : "are"} open.`);
+    notes.unshift(partialNote!);
   }
   return {
     reported,
@@ -928,6 +932,7 @@ function boxTotal(result: Recalculation, spec: (typeof BOX_SPECS)[number]): Resu
     ...(locked ? { locked: true } : {}),
     // A source is still open, so the figure is a lower bound: a total over it (Inventory totals) does not show it.
     ...(node.status === "partial" && !(excludes.length && !node.missing.length) ? { partial: true } : {}),
+    ...(partialNote && !locked ? { partialNote } : {}),
   };
 }
 
