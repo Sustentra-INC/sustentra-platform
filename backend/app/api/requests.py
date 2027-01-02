@@ -725,9 +725,9 @@ async def send_requests(
             tagged = list(dict.fromkeys([*notifications.contacts_of(ask), *(r.contact_id for r in message_to)]))
             sent[ask_id] = {**ask, "client_contacts": tagged,
                             "sentMessage": (ask.get("sentMessage") if body.again else None) or message}
-    # Who gets the later emails: after a send again, or a "Record as sent" that names contacts, only those contacts.
+    # Who gets the later emails: only the contacts last written to, or named by "Record as sent".
     named = [r.contact_id for r in sent_to]
-    if named and (body.again or not message_to):
+    if named:
         sent = {ask_id: {**ask, "emailContacts": named} for ask_id, ask in sent.items()}
     elif not body.again:
         sent = {ask_id: {k: v for k, v in ask.items() if k != "emailContacts"} for ask_id, ask in sent.items()}
@@ -737,10 +737,15 @@ async def send_requests(
     elif not body.again:  # sent to nobody in particular: never show the people of an earlier, unsent state
         sent = {ask_id: {k: v for k, v in ask.items() if k != "sentTo"} for ask_id, ask in sent.items()}
     asks = [await _save(db, engagement, ask_id, ask, user) for ask_id, ask in sent.items()]
-    # BE-10: each tagged contact with portal access is told, one email however many requests. Sending again tells only
-    # the contacts picked now; "Record as sent" (nobody to write to) emails nobody.
-    picked = [r.contact_id for r in message_to] if body.again and message_to else None
+    # BE-10: only the contacts picked in the send window are emailed, one email however many requests. On a first send
+    # anyone else tagged is told in the app only; sending again tells the picked contacts alone. "Record as sent" (nobody
+    # to write to) emails nobody.
+    picked = [r.contact_id for r in message_to] if message_to else None
     notices = await notifications.notify_sent(db, engagement, asks, only=picked, email=bool(message_to))
+    if picked is not None and not body.again:
+        for ask in asks:
+            others = [c for c in notifications.contacts_of(ask) if c not in picked]
+            await notifications.notify_sent(db, engagement, [ask], only=others, email=False)
     messages, notices = notifications.message_emails(engagement, asks, message_to, body.subject, body.body, notices,
                                                          await notifications.org_name_of(db, engagement["org_id"]))
     results = [await _email_outcome(db, engagement, ask, message_to, picked) for ask in asks]
@@ -784,7 +789,7 @@ async def _email_outcome(db: AsyncSession, engagement: dict[str, Any], ask: dict
                          message_to: list[notifications.MessageRecipient], picked: list[str] | None) -> EmailOutcome:
     """What was queued for this request: the sender's message to the recipients with an address, and the standard
     notice to the tagged contacts with portal access that were not written to (a contact is never emailed twice).
-    ``picked``: the contacts of a send again, the only ones told. Nobody to write to: nothing is queued."""
+    ``picked``: the contacts picked in the send window, the only ones emailed. Nobody to write to: nothing is queued."""
 
     out = [EmailRecipientOut(contact_id=r.contact_id, name=r.name or None, kind="message",
                              status="queued" if r.email else "no_address", portal_access=r.portal_access)

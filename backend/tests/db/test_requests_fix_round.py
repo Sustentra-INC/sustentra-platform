@@ -104,6 +104,23 @@ def test_after_a_send_again_only_the_last_recipients_are_emailed() -> None:
     assert mailed() == [DANA["email"]]
 
 
+def test_a_first_send_emails_only_the_ticked_contacts_then_and_later() -> None:
+    engagement, dana, sam, dana_token, _ = two_clients()
+    assert req("PATCH", f"{BASE}/{engagement}/requests/ASK-1/people", "a_member",
+               body={"client_contacts": [dana]}).status_code == 200  # tagged, as Ask Sustentra does, and not ticked
+    MAILS.clear()
+    first = send(engagement, **MESSAGE, recipients=to(sam))
+    assert mailed() == [SAM["email"]]
+    assert [r["contact_id"] for r in first["email_results"][0]["recipients"]] == [sam]
+    assert [a["id"] for a in all_asks(portal_requests(engagement, dana_token))] == ["ASK-1"]
+    assert rows("SELECT email_status FROM notifications n JOIN users u ON u.id = n.user_id "
+                "WHERE n.kind = 'request_sent' AND u.email = $1", DANA["email"])[0]["email_status"] == "not_sent"
+    team_reply(engagement)
+    assert mailed() == [SAM["email"]]
+    post(engagement, "/ASK-1/follow-up")
+    assert mailed() == [SAM["email"]]
+
+
 def test_record_as_sent_emails_nobody_and_the_contacts_it_names_are_the_last_recipients() -> None:
     engagement, dana, sam, _, _ = two_clients()
     assert req("PATCH", f"{BASE}/{engagement}/requests/ASK-1/people", "a_member",

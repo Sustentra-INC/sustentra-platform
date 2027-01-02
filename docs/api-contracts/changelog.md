@@ -7,7 +7,7 @@
 - `status` gains `withdrawn` and `statusCounts` gains `withdrawn`. `closedCount` counts closed and withdrawn.
 - "Awaiting your review" now means the client moved the request last; a team reply puts it back to Sent.
 - Reopen works on closed and withdrawn requests and no longer emails the client. Assignees are still emailed.
-- "Record as sent" emails nobody. After a send again only the last recipients get a request's later emails.
+- A send emails only the contacts picked in the send window, and only they get the request's later emails. Anyone else tagged is told in the app on a first send. "Record as sent" emails nobody.
 - Request summaries gain `sentTo`, `sentOn`, `pendingSince`, `closedOn`, `withdrawnOn`. Send gains `sentTo` and `again`. A reply can be `clientResponse`.
 - Tree nodes changed: Unassigned documents, Unassigned supporting evidence, methodology sections and boxes, verification fuels. No "Uncategorised".
 - New route `POST .../evidence/arrivals/{document_id}/opened`; arrivals gains `opened_document_ids`.
