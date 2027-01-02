@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from backend.app.services.ai_locator import Segment, quote_words, runs_over_lines
+from backend.app.services.ai_locator import PrintedPieces, Segment, quote_words
 
 MAX_PAGES = 300  # the viewer shows no more (documents.py _MAX_PAGES)
 MAX_RECTS = 12  # boxes returned for one quote
@@ -78,20 +78,28 @@ def _page_rects(page: Any, found: Sequence[Sequence[Sequence[Any]]]) -> list[dic
     return rects[:MAX_RECTS]
 
 
-def _on_page(page: Any, wanted: list[str]) -> list[dict[str, float]]:
-    words = page.get_text("words")
-    tokens, owner = _word_tokens(words)
-    starts = _matches(tokens, wanted)
+class _Page:
+    """One page's words, read once for all the quotes asked of one file."""
+
+    def __init__(self, page: Any) -> None:
+        self.words = page.get_text("words")
+        self.tokens, self.owner = _word_tokens(self.words)
+        self.vocabulary = set(self.tokens)
+        self.pieces: tuple[PrintedPieces, list[list[Any]]] | None = None  # built for the first quote that needs them
+
+
+def _on_page(page: Any, wanted: list[str], read: _Page) -> list[dict[str, float]]:
+    starts = _matches(read.tokens, wanted)
     if not starts:
         return []
     spans: list[tuple[int, int]] = []
     last_end = -1
     for start in starts:
-        first, last = owner[start], owner[start + len(wanted) - 1]
+        first, last = read.owner[start], read.owner[start + len(wanted) - 1]
         if first > last_end:  # overlapping matches share their words once
             spans.append((first, last))
             last_end = last
-    return _page_rects(page, [words[first:last + 1] for first, last in spans])
+    return _page_rects(page, [read.words[first:last + 1] for first, last in spans])
 
 
 _SPLIT = 0.6  # a gap wider than this many line heights starts another column
@@ -139,16 +147,22 @@ def _segments(page: Any) -> tuple[list[Segment], list[list[Any]]]:
     return segments, owners
 
 
-def _over_lines(page: Any, wanted: list[str]) -> list[dict[str, float]]:
-    """The quote's words where it runs over lines of one column (``ai_locator.runs_over_lines``)."""
+def _over_lines(page: Any, wanted: list[str], read: _Page) -> list[dict[str, float]]:
+    """The quote's words where it runs over lines of one column (``ai_locator.PrintedPieces``)."""
 
-    segments, owners = _segments(page)
-    parts = dict.fromkeys(part for run in runs_over_lines(segments, wanted) for part in run)
+    if not read.vocabulary.issuperset(wanted):
+        return []
+    if read.pieces is None:
+        segments, owners = _segments(page)
+        read.pieces = PrintedPieces(segments), owners
+    pieces, owners = read.pieces
+    parts = dict.fromkeys(part for run in pieces.runs(wanted) for part in run)
     return _page_rects(page, [owners[i][first:end] for i, first, end in parts])
 
 
-def locate_on_pdf(path: Path, quote: str, page: int | None) -> Placed | None:
-    """The quote's place on the PDF, or None when it is not printed there (or the file cannot be read)."""
+def locate_on_pdf(path: Path, quote: str, page: int | None, read: dict[int, Any] | None = None) -> Placed | None:
+    """The quote's place on the PDF, or None when it is not printed there (or the file cannot be read). ``read``: kept
+    between the quotes asked of this one file, so a page's words are read once."""
 
     wanted = quote_words(quote)
     if not wanted:
@@ -161,9 +175,16 @@ def locate_on_pdf(path: Path, quote: str, page: int | None) -> Placed | None:
             if page is not None and not 1 <= page <= count:
                 return None
             numbers = range(count) if page is None else range(page - 1, page)
-            hits = [(n + 1, rects) for n in numbers if (rects := _on_page(pdf[n], wanted))]
+            pages = {} if read is None else read
+
+            def words(n: int) -> _Page:
+                if n not in pages:
+                    pages[n] = _Page(pdf[n])
+                return pages[n]
+
+            hits = [(n + 1, rects) for n in numbers if (rects := _on_page(pdf[n], wanted, words(n)))]
             if not hits:  # no line-by-line order holds it: it may run over lines beside another column
-                hits = [(n + 1, rects) for n in numbers if (rects := _over_lines(pdf[n], wanted))]
+                hits = [(n + 1, rects) for n in numbers if (rects := _over_lines(pdf[n], wanted, words(n)))]
     except Exception:  # an unreadable or encrypted file: the quote is simply not located
         return None
     return Placed(hits[0][0], hits[0][1]) if len(hits) == 1 else None

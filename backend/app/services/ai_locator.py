@@ -25,6 +25,7 @@ import copy
 import dataclasses
 import re
 import unicodedata
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -428,61 +429,91 @@ class Segment:
     words: Sequence[Sequence[str]]  # each printed word as ``quote_words`` reads it; none empty
 
 
-def _directly_below(at: int, segments: Sequence[Segment], same_frame: Sequence[int]) -> list[int]:
-    """The pieces printed straight under piece ``at`` in its column: next line down, starting at the same left edge or
-    clearly overlapping it, in writing of about the same size, with nothing in between. Where a line starts at the same
-    left edge, only such lines: one that merely overlaps is then another column's."""
+class PrintedPieces:
+    """The pieces of a document (or page), indexed once and then asked for any number of quotes."""
 
-    a = segments[at]
-    out: list[int] = []
-    for j in same_frame:
-        b = segments[j]
-        low, high = sorted((a.v1 - a.v0, b.v1 - b.v0))
-        if j == at or low <= 0 or low < 0.6 * high or not -0.5 * low <= b.v0 - a.v1 <= 0.8 * low:
-            continue
-        left, right = max(a.u0, b.u0), min(a.u1, b.u1)
-        if abs(a.u0 - b.u0) > low and right - left < 0.6 * min(a.u1 - a.u0, b.u1 - b.u0):
-            continue
-        top, bottom = (a.v0 + a.v1) / 2, (b.v0 + b.v1) / 2
-        if any(k not in (at, j) and segments[k].u0 < right and segments[k].u1 > left
-               and top + 0.5 * low < (segments[k].v0 + segments[k].v1) / 2 < bottom - 0.5 * low for k in same_frame):
-            continue
-        out.append(j)
-    return [j for j in out if abs(a.u0 - segments[j].u0) <= a.v1 - a.v0] or out
+    def __init__(self, segments: Sequence[Segment]) -> None:
+        self.segments = segments
+        self.vocabulary: set[str] = set()
+        self._starts: dict[str, list[tuple[int, int]]] = {}  # a word's first token -> (piece, word) it begins
+        frames: dict[Any, list[int]] = {}
+        for i, segment in enumerate(segments):
+            frames.setdefault(segment.frame, []).append(i)
+            for at, word in enumerate(segment.words):
+                self.vocabulary.update(word)
+                self._starts.setdefault(word[0], []).append((i, at))
+        # Each frame's pieces down the page, their tops beside them to search, and the height of its tallest.
+        self._frames: dict[Any, tuple[list[float], list[int], float]] = {}
+        for frame, members in frames.items():
+            members.sort(key=lambda i: segments[i].v0)
+            self._frames[frame] = ([segments[i].v0 for i in members], members,
+                                   max(segments[i].v1 - segments[i].v0 for i in members))
+        self._below: dict[int, list[int]] = {}
 
+    def _directly_below(self, at: int) -> list[int]:
+        """The pieces printed straight under piece ``at`` in its column: next line down, starting at the same left edge
+        or clearly overlapping it, in writing of about the same size, with nothing in between. Where a line starts at
+        the same left edge, only such lines: one that merely overlaps is then another column's."""
 
-def runs_over_lines(segments: Sequence[Segment], wanted: list[str]) -> list[list[tuple[int, int, int]]]:
-    """Each place ``wanted`` is printed running over two or more lines of one column, as ``(piece, first word, end
-    word)`` per line: it starts with the end of a line, fills every line between, and ends with the start of one. Whole
-    words only, in order, none left out."""
+        if (known := self._below.get(at)) is not None:
+            return known
+        segments = self.segments
+        a = segments[at]
+        tops, members, tallest = self._frames[a.frame]
+        height = a.v1 - a.v0
+        out: list[int] = []
+        for j in members[bisect_left(tops, a.v1 - 0.5 * height):bisect_right(tops, a.v1 + 0.8 * height)]:
+            b = segments[j]
+            low, high = sorted((height, b.v1 - b.v0))
+            if j == at or low <= 0 or low < 0.6 * high or not -0.5 * low <= b.v0 - a.v1 <= 0.8 * low:
+                continue
+            left, right = max(a.u0, b.u0), min(a.u1, b.u1)
+            if abs(a.u0 - b.u0) > low and right - left < 0.6 * min(a.u1 - a.u0, b.u1 - b.u0):
+                continue
+            top, bottom = (a.v0 + a.v1) / 2, (b.v0 + b.v1) / 2
+            between = members[bisect_left(tops, a.v0 - tallest):bisect_right(tops, b.v1)]
+            if any(k not in (at, j) and segments[k].u0 < right and segments[k].u1 > left
+                   and top + 0.5 * low < (segments[k].v0 + segments[k].v1) / 2 < bottom - 0.5 * low for k in between):
+                continue
+            out.append(j)
+        out = [j for j in out if abs(a.u0 - segments[j].u0) <= height] or out
+        self._below[at] = out
+        return out
 
-    if len(wanted) < 2:
-        return []
-    frames: dict[Any, list[int]] = {}
-    for i, segment in enumerate(segments):
-        frames.setdefault(segment.frame, []).append(i)
-    found: list[list[tuple[int, int, int]]] = []
+    def runs(self, wanted: list[str]) -> list[list[tuple[int, int, int]]]:
+        """Each place ``wanted`` is printed running over two or more lines of one column, as ``(piece, first word, end
+        word)`` per line: it starts with the end of a line, fills every line between, and ends with the start of one.
+        Whole words only, in order, none left out."""
 
-    def follow(at: int, done: int, run: list[tuple[int, int, int]]) -> None:
-        for j in _directly_below(at, segments, frames[segments[at].frame]):
-            taken = done
-            for end, word in enumerate(segments[j].words, start=1):
+        if len(wanted) < 2 or not self.vocabulary.issuperset(wanted):
+            return []
+        segments = self.segments
+        found: list[list[tuple[int, int, int]]] = []
+
+        def follow(at: int, done: int, run: list[tuple[int, int, int]]) -> None:
+            for j in self._directly_below(at):
+                taken = done
+                for end, word in enumerate(segments[j].words, start=1):
+                    if wanted[taken:taken + len(word)] != list(word):
+                        break
+                    taken += len(word)
+                    if taken == len(wanted):
+                        found.append([*run, (j, 0, end)])
+                        break
+                else:
+                    if len(run) + 1 < _MAX_RUN:
+                        follow(j, taken, [*run, (j, 0, len(segments[j].words))])
+
+        for i, start in self._starts.get(wanted[0], ()):
+            taken = 0
+            for word in segments[i].words[start:]:
                 if wanted[taken:taken + len(word)] != list(word):
                     break
                 taken += len(word)
-                if taken == len(wanted):
-                    found.append([*run, (j, 0, end)])
-                    break
             else:
-                if len(run) + 1 < _MAX_RUN:
-                    follow(j, taken, [*run, (j, 0, len(segments[j].words))])
-
-    for i, segment in enumerate(segments):
-        for start in range(len(segment.words)):
-            tail = [token for word in segment.words[start:] for token in word]
-            if len(tail) < len(wanted) and wanted[:len(tail)] == tail:
-                follow(i, len(tail), [(i, start, len(segment.words))])
-    return found
+                if taken < len(wanted):
+                    follow(i, taken, [(i, start, len(segments[i].words))])
+        return found
 
 
 def _segment(line: DocumentLine) -> Segment | None:
@@ -496,31 +527,46 @@ def _segment(line: DocumentLine) -> Segment | None:
     except (KeyError, TypeError, ValueError):
         return None
     words = [tokens for word in line.text.split() if (tokens := quote_words(word))]
-    if not words or (height > width and len(line.text) > 2):
+    if not words or (height > 2 * width and len(line.text) > 2):  # tall and thin: writing up a margin
         return None
     return Segment(line.page_number, x, y, x + width, y + height, words)
 
 
-def locate_wrapped(quote: str, line_alias: str | None, value: str,
-                   lines: Sequence[DocumentLine]) -> DocumentLine | NotLocated:
-    """A quote no single line holds, printed over lines one under the other in one column (an address beside another
-    column). Returns the line of it that prints ``value``, with the box of the whole run; with more than one such place,
-    only the one through the cited line."""
+class WrappedLines:
+    """A document's lines, for quotes no single line holds: printed over lines one under the other in one column (an
+    address beside another column). Made once for a document; what it needs is built on the first quote asked."""
 
-    if any(norm(quote) in norm(line.text) for line in lines):
-        return NotLocated("ambiguous_quote")  # a single line holds it: ``locate_quote`` decides, never a run of lines
-    placed = [(line, segment) for line in lines if (segment := _segment(line)) is not None]
-    runs = [[placed[i][0] for i, _, _ in run]
-            for run in runs_over_lines([segment for _, segment in placed], quote_words(quote))]
-    alias = (line_alias or "").strip().upper()
-    cited = [run for run in runs if any(line.alias == alias for line in run)]
-    runs = cited or runs
-    if len(runs) != 1:
-        return NotLocated("ambiguous_quote" if runs else "quote_not_on_document")
-    run = runs[0]
-    base = next((line for line in run if value_in_quote(value, line.text)), run[0])
-    return dataclasses.replace(base, text=" ".join(line.text for line in run), source_reference=_run_reference(
-        base, run, [line for line, _ in placed]))
+    def __init__(self, lines: Sequence[DocumentLine]) -> None:
+        self.lines = lines
+        self._built: tuple[str, set[str], list[DocumentLine], PrintedPieces, dict[int, list[DocumentLine]]] | None = None
+
+    def _index(self) -> tuple[str, set[str], list[DocumentLine], PrintedPieces, dict[int, list[DocumentLine]]]:
+        if self._built is None:
+            placed = [(line, segment) for line in self.lines if (segment := _segment(line)) is not None]
+            pages: dict[int, list[DocumentLine]] = {}
+            for line, segment in placed:
+                pages.setdefault(segment.frame, []).append(line)
+            self._built = ("\n".join(norm(line.text) for line in self.lines), {line.alias for line in self.lines},
+                           [line for line, _ in placed], PrintedPieces([segment for _, segment in placed]), pages)
+        return self._built
+
+    def locate(self, quote: str, line_alias: str | None, value: str) -> DocumentLine | NotLocated:
+        """The line of the run that prints ``value``, with the box of the whole run. Where the cited line is on the
+        document, only a run through it; else only a quote printed so in one place."""
+
+        text, aliases, placed, pieces, pages = self._index()
+        if norm(quote) in text:
+            return NotLocated("ambiguous_quote")  # a single line holds it: ``locate_quote`` decides, never a run of lines
+        runs = [[placed[i] for i, _, _ in run] for run in pieces.runs(quote_words(quote))]
+        alias = (line_alias or "").strip().upper()
+        if alias in aliases:
+            runs = [run for run in runs if any(line.alias == alias for line in run)]
+        if len(runs) != 1:
+            return NotLocated("ambiguous_quote" if runs else "quote_not_on_document")
+        run = runs[0]
+        base = next((line for line in run if value_in_quote(value, line.text)), run[0])
+        return dataclasses.replace(base, text=" ".join(line.text for line in run), source_reference=_run_reference(
+            base, run, pages[run[0].page_number or 0]))
 
 
 def _run_reference(base: DocumentLine, run: Sequence[DocumentLine],
@@ -535,8 +581,9 @@ def _run_reference(base: DocumentLine, run: Sequence[DocumentLine],
     ids = {line.block_id for line in run}
     for other in page_lines:
         box = other.source_reference["bounding_box"]
-        if (other.page_number == base.page_number and other.block_id not in ids
-                and x0 < box["x"] + box["width"] / 2 < x1 and y0 < box["y"] + box["height"] / 2 < y1):
+        # Line boxes set close touch by their descenders: that much is not other writing inside the box.
+        if (other.block_id not in ids and min(x1, box["x"] + box["width"]) > max(x0, box["x"])
+                and min(y1, box["y"] + box["height"]) - max(y0, box["y"]) > 0.2 * box["height"]):
             return reference
     reference["bounding_box"] = {"x": x0, "y": y0, "width": round(x1 - x0, 6), "height": round(y1 - y0, 6)}
     text = " ".join(line.text for line in run)

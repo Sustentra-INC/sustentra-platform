@@ -130,11 +130,11 @@ from backend.app.services.ai_locator import (
     Located,
     NotLocated,
     RowLine,
+    WrappedLines,
     Suggestion,
     locate,
     locate_cell,
     locate_quote,
-    locate_wrapped,
     norm,
     row_lines,
     value_in_quote,
@@ -157,7 +157,7 @@ POSSIBLE_DOUBLE_COUNT = "possible_double_count"  # a record one reader found may
 HELD = "ai_first_held"
 SUMMARY = "ai_first"
 
-VERSION = 2  # 2: ``fuel_of`` matches whole words (task 6); parts saved under 1 are read again
+VERSION = 3  # 3: a name or address quoted over two lines is placed; 2: ``fuel_of`` matches whole words (task 6)
 MAX_OUTPUT_TOKENS = 16_000  # a 12-month statement: 12 records of 8 values, each with its quote
 RESERVED_TOKENS = 4_000 + MAX_OUTPUT_TOKENS
 UNLOCATED_CONFIDENCE = 0.3
@@ -973,27 +973,29 @@ def usage_column_line(cited: DocumentLine, number: float, unit: str, all_lines: 
     return found[0] if len(found) == 1 else None
 
 
+# The only values placed over two lines: names and addresses, which are printed so. A figure, date or number stitched
+# from two lines could be another row's, or part of two figures.
+_WRAPPING_FIELDS = frozenset({"service_address", "facility_name", "supplier_name"})
+
+
 def check_value(reading: Any, target: Mapping[str, Any], part_lines: Sequence[DocumentLine],
                 all_lines: Sequence[DocumentLine], confidence_of: Callable[[DocumentLine], float],
                 decimal_comma: bool | None, document_id: str, canonical_type_id: str, serial: int,
-                scaled: bool = False, spec: TypeSpec | None = None, record: Mapping[str, Any] | None = None
-                ) -> Value | str:
-    """``_checked_value``, and a value whose quote no single line holds is placed where it is printed over lines one
-    under the other (``locate_wrapped``). Only the place changes: what was read, and what drops it, stay as they were."""
+                scaled: bool = False, spec: TypeSpec | None = None, record: Mapping[str, Any] | None = None,
+                wrapped: WrappedLines | None = None) -> Value | str:
+    """``_checked_value``, and a name or address whose quote no single line holds is placed where it is printed over
+    lines one under the other (``WrappedLines``; ``wrapped``: the one made for ``all_lines``). Only the place changes:
+    what was read, and what drops it, stay as they were."""
 
     value = _checked_value(reading, target, part_lines, all_lines, confidence_of, decimal_comma, document_id,
                            canonical_type_id, serial, scaled, spec, record)
-    if not isinstance(value, Value) or value.located or len(str(reading.quote).strip()) < MIN_QUOTE \
+    if not isinstance(value, Value) or value.located or value.field not in _WRAPPING_FIELDS \
+            or len(str(reading.quote).strip()) < MIN_QUOTE \
             or not value_in_quote(str(reading.value), str(reading.quote)):
         return value
-    line = locate_wrapped(str(reading.quote), reading.line, str(reading.value), all_lines)
+    line = (wrapped or WrappedLines(all_lines)).locate(str(reading.quote), reading.line, str(reading.value))
     if isinstance(line, NotLocated):
         return value
-    if value.printed_unit is not None:  # a quantity: the lines must print it, and its unit, as the reading gives them
-        printed = printed_number(value.raw, line.text, decimal_comma)
-        units = units_on(line.text)
-        if isinstance(printed, str) or printed[0] != value.raw or (units and _unit_key(value.printed_unit) not in units):
-            return value
     return replace(value, source_reference=copy.deepcopy(line.source_reference), located=True,
                    confidence=min(MAX_CONFIDENCE, confidence_of(line)))
 
@@ -1541,6 +1543,7 @@ class AiFirstExtraction:
         confidence_of = _confidence_of(parser_output)
         decimal_comma = pn.convention_of(line.text for line in lines).decimal_comma
         scaled = scaled_units(lines)
+        wrapped = WrappedLines(lines)
         deadline = dp.deadline_for(settings, started, self._ai.clock)
         # Saved progress (RD-1): the parts an earlier pass of this run read are replayed, not asked again. The digest
         # holds everything the AI is shown (the document's text, the prompt, the model, the part size), so a changed
@@ -1644,7 +1647,7 @@ class AiFirstExtraction:
                     return None
                 numbered += 1
                 verdict = check_value(reading, target, part.lines, lines, confidence_of, decimal_comma, document_id,
-                                      canonical_type_id, numbered, scaled, spec, record)
+                                      canonical_type_id, numbered, scaled, spec, record, wrapped)
                 if isinstance(verdict, str):
                     dropped_here[verdict] += 1
                     return None
@@ -1805,8 +1808,6 @@ class AiFirstExtraction:
             if kind not in spec.kinds:
                 continue
             found = locate_quote(quote, line_alias or None, lines) if quote.strip() else NotLocated("quote_not_on_document")
-            if isinstance(found, NotLocated) and found.reason == "quote_not_on_document" and len(quote.strip()) >= MIN_QUOTE:
-                found = locate_wrapped(quote, line_alias or None, "", lines)
             if isinstance(found, DocumentLine):
                 return Value(spec.kind_field, quote.strip(), value, None, copy.deepcopy(found.source_reference), 0.6,
                              True)

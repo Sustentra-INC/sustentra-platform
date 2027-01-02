@@ -12,7 +12,7 @@ import pytest
 from backend.app.adapters.parsers.pdf_parser import PdfParser
 from backend.app.services import ai_first_extraction as af
 from backend.app.services.ai_extraction import AiExtraction, AssistOutcome
-from backend.app.services.ai_locator import DocumentLine, NotLocated, document_lines, locate_wrapped
+from backend.app.services.ai_locator import DocumentLine, NotLocated, WrappedLines, document_lines
 from backend.app.services.quote_locator import locate_on_pdf
 from backend.tests.services.test_ai_first_extraction import GAS, ORG, FakeAI, FakeLedger, rd, rules, settings, targets
 
@@ -52,7 +52,7 @@ def lines_of(path: Path) -> list[DocumentLine]:
 def both(path: Path, quote: str) -> tuple[bool, bool]:
     """Found by the highlight (the PDF's words) and by the AI read's placing (the parser's lines)."""
 
-    wrapped = locate_wrapped(quote, None, "", lines_of(path))
+    wrapped = WrappedLines(lines_of(path)).locate(quote, None, "")
     return locate_on_pdf(path, quote, 1) is not None, not isinstance(wrapped, NotLocated)
 
 
@@ -87,7 +87,7 @@ def test_the_boxes_cover_the_matched_words_and_no_other_column(tmp_path: Path) -
     first, second = sorted(placed.rects, key=lambda r: r["y"])
     assert first["x"] > 60 / 595  # "Service address:" is not in the quote
     assert all(r["x"] + r["w"] < 330 / 595 for r in placed.rects)
-    line = locate_wrapped(ADDRESS, None, ADDRESS, lines_of(path))
+    line = WrappedLines(lines_of(path)).locate(ADDRESS, None, ADDRESS)
     assert isinstance(line, DocumentLine)
     box = line.source_reference["bounding_box"]
     assert box["x"] + box["width"] < 330 / 595 and box["height"] > second["h"]
@@ -116,7 +116,7 @@ def test_lines_far_apart_or_on_two_pages_are_not_joined(tmp_path: Path) -> None:
     pdf.new_page().insert_text((50, 112), "Toledo, OH 43607", fontsize=8)
     pdf.save(tmp_path / "two.pdf")
     assert locate_on_pdf(tmp_path / "two.pdf", ADDRESS, None) is None
-    assert isinstance(locate_wrapped(ADDRESS, None, "", lines_of(tmp_path / "two.pdf")), NotLocated)
+    assert isinstance(WrappedLines(lines_of(tmp_path / "two.pdf")).locate(ADDRESS, None, ""), NotLocated)
 
 
 def test_a_table(tmp_path: Path) -> None:
@@ -135,7 +135,7 @@ def test_turned_pages(tmp_path: Path, rotation: int, upright: bool) -> None:
     assert placed is not None and len(placed.rects) == 2
     assert locate_on_pdf(path, "2450 Harrow Mill Road, Current charges", 1) is None
     # the AI read's placing goes by the parser's boxes, which stay sideways for a page that reads sideways
-    wrapped = locate_wrapped(ADDRESS, None, "", lines_of(path))
+    wrapped = WrappedLines(lines_of(path)).locate(ADDRESS, None, "")
     assert isinstance(wrapped, NotLocated) or wrapped.source_reference["parser_block_ids"]
     if upright or not rotation:
         assert isinstance(wrapped, DocumentLine)
@@ -181,9 +181,9 @@ def test_a_repeated_address(tmp_path: Path) -> None:
     placed = locate_on_pdf(path, ADDRESS, 1)
     assert placed is not None and len(placed.rects) == 4  # every place it is printed
     lines = lines_of(path)
-    assert locate_wrapped(ADDRESS, None, "", lines) == NotLocated("ambiguous_quote")
+    assert WrappedLines(lines).locate(ADDRESS, None, "") == NotLocated("ambiguous_quote")
     cited = [line for line in lines if "Toledo" in line.text][1]
-    found = locate_wrapped(ADDRESS, cited.alias, "", lines)
+    found = WrappedLines(lines).locate(ADDRESS, cited.alias, "")
     assert isinstance(found, DocumentLine) and cited.block_id in found.source_reference["parser_block_ids"]
     two_pages = bill(tmp_path / "pages.pdf", TWO, pages=2)
     assert locate_on_pdf(two_pages, ADDRESS, None) is None
