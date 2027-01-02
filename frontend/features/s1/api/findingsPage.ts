@@ -58,6 +58,11 @@ export function putFindingsField(engagementId: string, field: FieldId, value: st
   return api<FindingsField>(`${base(engagementId)}/findings-fields/${field}`, { method: "PUT", body: { value, base_version: baseVersion } });
 }
 
+/** The fingerprint of what the figures are worked from: read before them, sent back with Accept and Review. */
+export function getReviewBasis(engagementId: string): Promise<{ basis: string }> {
+  return api<{ basis: string }>(`${base(engagementId)}/review-basis`);
+}
+
 export function getReviewTrail(engagementId: string): Promise<{ items: TrailPage[] }> {
   return api<{ items: TrailPage[] }>(`${base(engagementId)}/review-trail`);
 }

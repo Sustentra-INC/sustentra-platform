@@ -74,3 +74,19 @@ describe("a Verification save that failed (H1)", () => {
     expect(screen.getByRole("alert").textContent).toBe("Your last change wasn't savedServer error");
   });
 });
+
+describe("reading the findings again (PRO-198)", () => {
+  it("takes what someone else registered and keeps an edit the server does not have", async () => {
+    const finding = (id: string, sentence: string) => ({ id, dataPointId: "vr:x", dataPointLabel: "X", sentence, cause: "c", magnitude: "", status: "open", withClientSince: null });
+    const saved = (findings: ReturnType<typeof finding>[]) => ({ asks: [], examinations: {}, documents: {}, findings });
+    vi.mocked(loadWorkpaper).mockResolvedValue(saved([finding("F1", "one"), finding("F2", "two")]));
+    const { result } = renderHook(() => useSynced("ENG-1"));
+    await waitFor(() => expect(result.current.sync.loaded).toBe(true));
+    vi.mocked(saveWorkpaperItem).mockReset();
+    vi.mocked(saveWorkpaperItem).mockRejectedValue(new Error("down"));
+    await act(async () => result.current.store.replaceAll({}, [finding("F1", "one"), finding("F2", "mine, not saved")]));
+    vi.mocked(loadWorkpaper).mockResolvedValue(saved([finding("F1", "changed by Taylor"), finding("F2", "two"), finding("F3", "new")]));
+    await act(async () => result.current.sync.reloadFindings());
+    expect(result.current.store.findings.map((f) => f.sentence).sort()).toEqual(["changed by Taylor", "mine, not saved", "new"]);
+  });
+});

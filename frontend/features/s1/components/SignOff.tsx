@@ -3,7 +3,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { formatStampTime } from "../document-panel/stamp";
-import { currentOf, signaturesOf, signoffCode, signoffKey, signoffMessage, type Signature, type SignoffState, type SignoffTarget } from "../api/signoffs";
+import { currentOf, signaturesOf, signoffCode, signoffKey, signoffMessage, type ShownPage, type Signature, type SignoffState, type SignoffTarget } from "../api/signoffs";
 import { formatSavedAt } from "../utils/formatSavedAt";
 import { IconCheck, IconClose } from "./icons";
 import { StateIndicator } from "./StateIndicator";
@@ -26,7 +26,7 @@ export interface SignOffContextValue {
   /** The states are not known: not read yet for this engagement, or the last read failed. */
   unread?: boolean;
   /** role "preparer": a summary document's Accept, whose answer is not a sign-off state (don't pass it to onState). */
-  post: (target: SignoffTarget, action: "sign" | "cancel", role?: "preparer") => Promise<SignoffState>;
+  post: (target: SignoffTarget, action: "sign" | "cancel", role?: "preparer", shown?: ShownPage) => Promise<SignoffState>;
   /** One target's new state (an answer, or `current` from 409 already_signed). */
   onState: (state: SignoffState) => void;
   /** Read every state again (409 not_signed). */
@@ -70,6 +70,8 @@ export function SignOffControl({
   canSign = true,
   statusOnly = false,
   lead,
+  prepare,
+  onRefusal,
 }: {
   target: SignoffTarget;
   name: string;
@@ -82,6 +84,9 @@ export function SignOffControl({
   /** A summary document's Accept (PRO-163): it and Review then stand side by side all the time. Review is off until
    *  `canSign`, and off for someone whose own review is current; their stale one is signed again by the same button. */
   lead?: ReactNode;
+  /** Findings and conclusions: run before a sign. Null stops it; what it returns says what the page showed. */
+  prepare?: () => Promise<ShownPage | null>;
+  onRefusal?: (error: unknown) => void;
 }) {
   // A calculation line is accepted, like a record: its sign-off says so. A page, box or category keeps "Reviewed".
   const line = target.type === "calc_line";
@@ -125,11 +130,14 @@ export function SignOffControl({
     setProblem(null);
     setConfirming(null);
     try {
+      const shown = action === "sign" && prepare ? await prepare() : undefined;
+      if (shown === null) return;
       // Sign again is one "sign": the server replaces a stale signature in one step, or keeps it.
-      ctx.onState(await ctx.post(target, action));
+      ctx.onState(await (shown ? ctx.post(target, action, undefined, shown) : ctx.post(target, action)));
       focusNext.current = focus;
     } catch (error) {
       refused(error);
+      onRefusal?.(error);
     } finally {
       setBusy(false);
     }

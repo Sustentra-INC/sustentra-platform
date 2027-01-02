@@ -1290,7 +1290,9 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const [readAgain, setReadAgain] = useState(0);
   useEffect(() => {
     const id = engagement.engagementId;
-    if ((activeView.name !== "setup" && activeView.name !== "methodology") || !id) return;
+    // The new Findings page shows Setup's values and signs them, so it reads its own fresh copy too.
+    const readsSetup = activeView.name === "setup" || activeView.name === "methodology" || (SHOW_NEW_FINDINGS && activeView.name === "output");
+    if (!readsSetup || !id) return;
     let active = true;
     getEngagement(id)
       .then((row) => {
@@ -2449,7 +2451,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     // A provider admin reads only (403 on writes); an archived engagement takes no new sign-off.
     readOnly:
       signoffsArchived || engagementArchived ? "archived" : signoffsForbidden || (dataMode === "backend" && user?.role === "provider_admin") ? "staff" : null,
-    post: (target, action, role) => postSignoff(engagement.engagementId, target, action, null, role),
+    post: (target, action, role, shown) => postSignoff(engagement.engagementId, target, action, null, role, shown),
     onState: (state) => {
       setSignoffStates((cur) => new Map(cur).set(signoffKey(state), state));
       if (dataMode === "fixture") setDemoSignoffsCopy(demoSignoffsSnapshot());
@@ -3024,6 +3026,10 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             canWrite={(dataMode !== "backend" || user?.role === "org_admin" || user?.role === "org_member") && !engagementArchived}
             onError={handleSessionEnded}
             onGuard={setScreenGuard}
+            onChangedElsewhere={() => {
+              setReadAgain((n) => n + 1);
+              workpaper.reloadFindings();
+            }}
           />
         ) : shownView.name === "output" ? (
           <BackendOutputScreen

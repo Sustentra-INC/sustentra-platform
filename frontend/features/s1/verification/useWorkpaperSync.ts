@@ -44,6 +44,7 @@ export function useWorkpaperSync({
   markSaved: (kind: WorkpaperKind, id: string, payload: object) => void;
   whenSaved: (kind: WorkpaperKind, id: string) => Promise<void>;
   save: (kind: WorkpaperKind, id: string, payload: object) => Promise<void>;
+  reloadFindings: () => void;
 } {
   // What the backend holds, per "kind|id", as JSON: an item is saved only when it differs.
   const saved = useRef<Map<string, string>>(new Map());
@@ -146,7 +147,24 @@ export function useWorkpaperSync({
    */
   const save = (kind: WorkpaperKind, id: string, payload: object): Promise<void> => put(kind, id, payload);
 
-  return { loaded: !enabled || readyFor === engagementId, markSaved, whenSaved, save };
+  /** Reads the findings again (someone else registered or changed one). One with an edit the server does not have
+   *  stays as it is on the screen. */
+  const reloadFindings = () => {
+    if (!enabled || readyFor !== engagementId) return;
+    loadWorkpaper(engagementId).then(
+      ({ findings: stored }) => {
+        const now = current.current;
+        const mine = now.findings.filter((f) => saved.current.get(`finding|${f.id}`) !== signature("finding", f));
+        const kept = new Set(mine.map((f) => f.id));
+        const theirs = stored.filter((f) => !kept.has(f.id));
+        theirs.forEach((f) => markSaved("finding", f.id, f));
+        replaceVerification(now.examinations, [...theirs, ...mine]);
+      },
+      (error: unknown) => onErrorRef.current(error)
+    );
+  };
+
+  return { loaded: !enabled || readyFor === engagementId, markSaved, whenSaved, save, reloadFindings };
 }
 
 /** An item as a save would send it: what the server sets (who and when) is not part of it, so taking those from an answer

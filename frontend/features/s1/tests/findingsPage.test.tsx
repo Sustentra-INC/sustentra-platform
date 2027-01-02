@@ -1,5 +1,7 @@
 /* @vitest-environment jsdom */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const server = vi.hoisted(() => ({
@@ -30,6 +32,8 @@ import { ApiError } from "../../../lib/api";
 import type { CalculationLine, Recalculation } from "../api/recalculation";
 import { signoffKey, type SignoffState } from "../api/signoffs";
 import { resetDrafts, unsavedFindings } from "../components/findings/drafts";
+import { SummaryTable } from "../components/findings/VerificationSummary";
+import { FieldsContext } from "../components/findings/FieldInput";
 import { FindingsPage } from "../components/findings/FindingsPage";
 import { SignOffContext, type SignOffContextValue } from "../components/SignOff";
 import { SHOW_NEW_FINDINGS } from "../constants/features";
@@ -60,6 +64,7 @@ beforeEach(() => {
     "evidence-tree": () => ({ blocks: { supporting: { scopes: [] } } }),
     "findings-fields": () => ({ items: [] }),
     "review-trail": () => ({ items: emptyTrail }),
+    "review-basis": () => ({ basis: "B1" }),
   };
   server.put = null;
   server.puts = [];
@@ -380,7 +385,200 @@ describe("the review trail", () => {
     const trail = await screen.findByRole("table", { name: "Review trail" });
     const row = rowOf(trail, "Findings and conclusions");
     await act(async () => void fireEvent.click(within(row).getByRole("button", { name: "Accept Findings and conclusions" })));
-    expect(posts[0]).toEqual([{ type: "page", key: "findings_and_conclusions" }, "sign", "preparer"]);
+    expect(posts[0]).toEqual([{ type: "page", key: "findings_and_conclusions" }, "sign", "preparer", expect.objectContaining({ basis: "B1" })]);
     expect(within(row).getByRole("button", { name: /^Review/ })).toBeTruthy();
+  });
+});
+
+describe("what an independent review found", () => {
+  const typeIn = async (value: string) => {
+    const input = await conclusions();
+    await waitFor(() => expect(input.readOnly).toBe(false));
+    fireEvent.change(input, { target: { value } });
+    return input;
+  };
+  const field = (value: string, version: number, by = "Sam Lee") => ({ field: "conclusions", value, version, updated_by: by, updated_at: "2026-12-29T09:00:00Z" });
+
+  /** A server that keeps the text as the real one does, and can lose the answer of the next save. */
+  function keeping(value: string, version: number) {
+    const stored = { value, version, lose: false };
+    server.get["findings-fields"] = () => ({ items: stored.version ? [field(stored.value, stored.version)] : [] });
+    server.put = (_, body) => {
+      if (body.value !== stored.value) {
+        if (body.base_version !== stored.version) throw new ApiError(409, "field_changed", { detail: "field_changed", current: field(stored.value, stored.version) }, null);
+        stored.value = body.value;
+        stored.version += 1;
+      }
+      if (stored.lose) {
+        stored.lose = false;
+        throw new TypeError("Failed to fetch");
+      }
+      return field(stored.value, stored.version);
+    };
+    return stored;
+  }
+
+  /** The page with its sign-offs' route answered by `post`. */
+  function drawSigning(post: SignOffContextValue["post"], findings: Finding[] = [], extra: Partial<SignOffContextValue> = {}) {
+    return render(
+      <SignOffContext.Provider value={context([], { post, ...extra })}>
+        <FindingsPage engagement={{ ...engagementConfig, engagementId: "ENG-1" }} findings={findings} userId="u1" canWrite onError={() => false} />
+      </SignOffContext.Provider>
+    );
+  }
+  const trailRow = async () => rowOf(await screen.findByRole("table", { name: "Review trail" }), "Findings and conclusions");
+  const press = async (name: string | RegExp) => {
+    const button = within(await trailRow()).getByRole("button", { name });
+    await act(async () => void fireEvent.click(button));
+  };
+  const ACCEPT = "Accept Findings and conclusions";
+  const REVIEW = /^Review Findings/;
+
+  it("1: saves the old text typed back after a save whose answer was lost", async () => {
+    const stored = keeping("Old words", 1);
+    draw();
+    await waitFor(async () => expect((await conclusions()).value).toBe("Old words"));
+    stored.lose = true;
+    const input = await typeIn("New words");
+    await act(async () => void fireEvent.blur(input));
+    expect(await screen.findByText(/Not saved:/)).toBeTruthy();
+    await typeIn("Old word");
+    await typeIn("Old words");
+    await act(async () => void fireEvent.blur(input));
+    await waitFor(() => expect(stored.value).toBe("Old words"));
+    expect(input.value).toBe("Old words");
+    expect(screen.queryByText(/Changed by/)).toBeNull();
+    expect(unsavedFindings()).toBe(false);
+  });
+
+  it("1: typing on after a lost answer is not a conflict with oneself", async () => {
+    const stored = keeping("", 0);
+    draw();
+    stored.lose = true;
+    const input = await typeIn("First");
+    await act(async () => void fireEvent.blur(input));
+    await typeIn("First and more");
+    await act(async () => void fireEvent.blur(input));
+    await waitFor(() => expect(stored.value).toBe("First and more"));
+    expect(screen.queryByText(/Changed by/)).toBeNull();
+  });
+
+  it("2: Accept and Review say what the page showed", async () => {
+    keeping("Read me", 3);
+    const sent: unknown[][] = [];
+    const finding = { id: "F1", dataPointId: "vr:s1-stationary", dataPointLabel: "Stationary", sentence: "Gas.", cause: "x", status: "open" } as unknown as Finding;
+    drawSigning(async (...args) => (sent.push(args), {} as SignoffState), [finding]);
+    await waitFor(async () => expect((await conclusions()).value).toBe("Read me"));
+    await summary();
+    await press(ACCEPT);
+    await press(REVIEW);
+    const shown = expect.objectContaining({
+      basis: "B1",
+      fields: { conclusions: 3 },
+      accepted: [],
+      findings: [{ data_point_id: "vr:s1-stationary", label: "Stationary", sentence: "Gas.", status: "open" }],
+      overview: expect.objectContaining({ methodology: "GHG Protocol Corporate Standard", materiality: "5" }),
+    });
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent.map((a) => a[3])).toEqual([shown, shown]);
+  });
+
+  it.each([ACCEPT, REVIEW])("2: a refused %s reads the page again and shows both texts", async (button) => {
+    const stored = keeping("What I read", 1);
+    let refresh = 0;
+    drawSigning(
+      async () => {
+        stored.value = "What Taylor wrote";
+        stored.version = 2;
+        server.get["findings-fields"] = () => ({ items: [field(stored.value, 2, "Taylor")] });
+        throw new ApiError(409, "page_changed", { detail: "page_changed", fields: ["conclusions"] }, null);
+      },
+      [],
+      { refresh: () => void refresh++ }
+    );
+    await waitFor(async () => expect((await conclusions()).value).toBe("What I read"));
+    await press(button);
+    expect(await screen.findByText(/Changed by Taylor/)).toBeTruthy();
+    expect(screen.getByText("What Taylor wrote")).toBeTruthy();
+    expect((await conclusions()).value).toBe("What I read");
+    expect(document.activeElement).toBe(await conclusions());
+    expect(refresh).toBeGreaterThan(0);
+    // Nothing was typed: leaving loses nothing. Signing again waits for the choice.
+    expect(unsavedFindings()).toBe(false);
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Use theirs" })));
+    expect((await conclusions()).value).toBe("What Taylor wrote");
+  });
+
+  it("3: Review saves what is typed before it signs", async () => {
+    const order: string[] = [];
+    server.put = (name, body) => (order.push("save"), { field: name, value: body.value, version: 1, updated_by: "Sam", updated_at: "2026-12-29T09:00:00Z" });
+    const sent: unknown[][] = [];
+    drawSigning(async (...args) => (order.push("sign"), sent.push(args), {} as SignoffState));
+    await typeIn("Typed, not left");
+    await press(REVIEW);
+    await waitFor(() => expect(order).toEqual(["save", "sign"]));
+    expect(sent[0]![3]).toEqual(expect.objectContaining({ fields: { conclusions: 1 } }));
+  });
+
+  it.each([ACCEPT, REVIEW])("4: %s with a field that cannot be saved goes to that field and signs nothing", async (button) => {
+    server.put = () => {
+      throw new Error("down");
+    };
+    const sent: unknown[] = [];
+    drawSigning(async () => (sent.push(1), {} as SignoffState));
+    const input = await typeIn("Unsaved");
+    const seen = vi.fn();
+    input.scrollIntoView = seen;
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Conclusions" })));
+    await press(button);
+    await waitFor(() => expect(document.activeElement).toBe(input));
+    expect(seen).toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Conclusions" }).getAttribute("aria-expanded")).toBe("true");
+    expect(sent).toHaveLength(0);
+  });
+
+  it("7: a recalculation answer without comparisons leaves the rest of the page", async () => {
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    server.get.recalculation = () => ({ engagement_id: "ENG-1" });
+    draw();
+    await typeIn("Still typing");
+    const verification = await box("Summary of verification");
+    expect(await within(verification).findByText(/Could not load\./)).toBeTruthy();
+    expect(within(verification).getByRole("textbox", { name: "Observations" })).toBeTruthy();
+    expect((await conclusions()).value).toBe("Still typing");
+    quiet.mockRestore();
+  });
+
+  it("8: says nothing of categories counted as 0 when there are none", () => {
+    const empty = { reported: null, recomputed: null, absolute: null };
+    const figures = { inventory: () => ({ total: empty, live: { excludesLocked: ["Process emissions"], countedAsZero: [] } }), s1Live: undefined, s1Notes: [] };
+    const { container } = render(
+      <FieldsContext.Provider value={{ scope: "u1|ENG-1", engagementId: "ENG-1", readOnly: true, unread: false, onRefused: () => {}, onSaved: () => {} }}>
+        <SummaryTable figures={figures as never} tolerancePct={5} />
+      </FieldsContext.Provider>
+    );
+    expect(container.textContent).not.toContain("counted as 0");
+  });
+
+  it("9: long unbroken names wrap where the new page shows them", () => {
+    const css = readFileSync(resolve(__dirname, "../styles/s1-workpaper.css"), "utf8");
+    const wraps = [...css.matchAll(/^([^\n{}]+)\{([^{}]*overflow-wrap: anywhere[^{}]*)\}/gm)].flatMap((m) => m[1]!.split(",").map((s) => s.trim()));
+    for (const selector of [".s1-fc .s1-out-meta dd", ".s1-fc-table th.s1-vp-name", ".s1-fc-entry", ".s1-fc-people li > span", ".s1-fc-trail .s1-state"]) {
+      expect(wraps).toContain(selector);
+    }
+  });
+
+  it("ties a field's problem to its box and lets the text set its own direction", async () => {
+    server.put = () => {
+      throw new Error("down");
+    };
+    draw();
+    const input = await typeIn("x");
+    expect(input.getAttribute("dir")).toBe("auto");
+    expect(input.getAttribute("aria-invalid")).toBeNull();
+    await act(async () => void fireEvent.blur(input));
+    await screen.findByText(/Not saved: down/);
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(document.getElementById(input.getAttribute("aria-describedby")!)?.textContent).toContain("Not saved: down");
   });
 });

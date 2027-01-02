@@ -4,17 +4,28 @@ import { ChevronRight } from "lucide-react";
 import { Component, useId, useState, type ReactNode } from "react";
 
 /** A part that cannot be drawn says so in its own place; the rest of the page stays. */
-class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+export class Boundary extends Component<{ children: ReactNode; of?: unknown; onRetry?: () => void }, { failed: boolean }> {
   state = { failed: false };
   static getDerivedStateFromError() {
     return { failed: true };
+  }
+  // New data to draw: it is tried again by itself.
+  componentDidUpdate(before: { of?: unknown }) {
+    if (before.of !== this.props.of && this.state.failed) this.setState({ failed: false });
   }
   render() {
     if (!this.state.failed) return this.props.children;
     return (
       <p className="s1-vw-red" role="alert">
         Could not load.{" "}
-        <button className="s1-linklike" type="button" onClick={() => this.setState({ failed: false })}>
+        <button
+          className="s1-linklike"
+          type="button"
+          onClick={() => {
+            this.setState({ failed: false });
+            this.props.onRetry?.();
+          }}
+        >
           Try again
         </button>
       </p>

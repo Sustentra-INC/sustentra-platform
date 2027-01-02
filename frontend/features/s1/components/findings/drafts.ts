@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 
+import { ApiError } from "../../../../lib/api";
 import { changedField, putFindingsField, type FieldId, type FindingsField } from "../../api/findingsPage";
 
 /**
@@ -17,6 +18,10 @@ export interface Draft {
   problem: unknown;
   /** What someone else saved meanwhile. */
   theirs: FindingsField | null;
+  /** Sent over `base` with no answer back: any of them may have reached the server. */
+  unanswered?: string[];
+  /** Nothing was typed: the text is what the page showed when someone else changed it. Closing loses nothing. */
+  untyped?: boolean;
 }
 
 export interface FieldHeld {
@@ -48,7 +53,7 @@ function put(key: string, next: FieldHeld) {
 
 /** Anything typed that the server does not have, in this engagement (`scope`) or any. */
 export function unsavedFindings(scope?: string): boolean {
-  return [...held].some(([key, field]) => field.draft && (scope === undefined || key.startsWith(`${scope}|`)));
+  return [...held].some(([key, field]) => field.draft && !field.draft.untyped && (scope === undefined || key.startsWith(`${scope}|`)));
 }
 
 export function dropDrafts(scope: string): void {
@@ -75,11 +80,14 @@ export function loaded(scope: string, fields: FindingsField[]): void {
 export function type(scope: string, field: FieldId, value: string): void {
   const key = keyOf(scope, field);
   const now = held.get(key) ?? {};
-  // Typed back to what is saved: nothing is waiting.
-  if (value === (now.saved?.value ?? "") && !now.draft?.saving && !now.draft?.theirs) return put(key, { saved: now.saved });
+  // Typed back to what is saved: nothing is waiting, unless an unanswered save may have changed what is saved.
+  if (value === (now.saved?.value ?? "") && !now.draft?.saving && !now.draft?.theirs && !now.draft?.unanswered?.length) return put(key, { saved: now.saved });
   const base = now.draft?.base ?? now.saved?.version ?? 0;
-  put(key, { ...now, draft: { value, base, saving: Boolean(now.draft?.saving), problem: null, theirs: now.draft?.theirs ?? null } });
+  put(key, { ...now, draft: { value, base, saving: Boolean(now.draft?.saving), problem: null, theirs: now.draft?.theirs ?? null, unanswered: now.draft?.unanswered } });
 }
+
+/** A refusal is an answer; no connection, or a server that failed, leaves it unknown whether the text was saved. */
+const noAnswer = (error: unknown) => !(error instanceof ApiError) || error.status === 0 || error.status >= 500;
 
 /** Sends what is typed. Resolves once it is saved or has failed; a field someone else changed waits for the person. */
 export function save(scope: string, engagementId: string, field: FieldId, onRefused: Refused, onSaved: () => void): Promise<void> {
@@ -90,25 +98,53 @@ export function save(scope: string, engagementId: string, field: FieldId, onRefu
   if (!draft || draft.theirs) return Promise.resolve();
   const sent = draft.value;
   put(key, { ...held.get(key), draft: { ...draft, saving: true, problem: null } });
+  let again = false;
   const done = putFindingsField(engagementId, field, sent, draft.base)
     .then(
       (saved) => {
         const now = held.get(key)?.draft;
         // Typed again while it was on its way: that stays, now on top of what was just saved.
-        const later = now && now.value !== sent ? { ...now, base: saved.version, saving: false } : undefined;
+        const later = now && now.value !== sent ? { ...now, base: saved.version, saving: false, unanswered: [] } : undefined;
         put(key, { saved, draft: later });
         onSaved();
       },
       (error: unknown) => {
         const now = held.get(key)?.draft ?? draft;
         const theirs = changedField(error);
-        put(key, { ...held.get(key), draft: { ...now, saving: false, problem: theirs ? null : error, theirs } });
+        // The one change since the typing started is a text sent from here: our own save, whose answer was lost.
+        if (theirs && theirs.version === draft.base + 1 && draft.unanswered?.includes(theirs.value)) {
+          again = true;
+          put(key, { saved: theirs, draft: { ...now, base: theirs.version, saving: false, problem: null, theirs: null, unanswered: [] } });
+          return;
+        }
+        const unanswered = noAnswer(error) ? [...(now.unanswered ?? []), sent] : now.unanswered;
+        put(key, { ...held.get(key), draft: { ...now, saving: false, problem: theirs ? null : error, theirs, unanswered } });
         if (!theirs) onRefused(error);
       }
     )
-    .finally(() => running.delete(key));
+    .finally(() => running.delete(key))
+    .then(() => (again ? save(scope, engagementId, field, onRefused, onSaved) : undefined));
   running.set(key, done);
   return done;
+}
+
+/** The typed fields' versions as the page shows them: what an Accept or Review says it saw. */
+export function shownVersions(scope: string): Record<string, number> {
+  return Object.fromEntries(
+    [...held].filter(([key, field]) => key.startsWith(`${scope}|`) && field.saved).map(([key, field]) => [key.slice(scope.length + 1), field.saved!.version])
+  );
+}
+
+/** Someone else saved these since the page showed them: both texts are shown, as when two people type. */
+export function changedSinceShown(scope: string, ids: FieldId[], fields: FindingsField[]): void {
+  for (const theirs of fields.filter((f) => ids.includes(f.field))) {
+    const key = keyOf(scope, theirs.field);
+    const now = held.get(key) ?? {};
+    // Typed since: saving it finds the change by itself.
+    if (now.draft) continue;
+    const draft = { value: now.saved?.value ?? "", base: now.saved?.version ?? 0, saving: false, problem: null, theirs, untyped: true };
+    put(key, { saved: theirs, draft });
+  }
 }
 
 /** The person's answer where both changed: their own text goes over the other's, or the other's is kept. */
@@ -117,7 +153,7 @@ export function settleConflict(scope: string, field: FieldId, keep: "mine" | "th
   const now = held.get(key);
   const theirs = now?.draft?.theirs;
   if (!now?.draft || !theirs) return;
-  put(key, keep === "theirs" ? { saved: theirs } : { saved: theirs, draft: { ...now.draft, base: theirs.version, theirs: null, problem: null } });
+  put(key, keep === "theirs" ? { saved: theirs } : { saved: theirs, draft: { ...now.draft, base: theirs.version, theirs: null, problem: null, unanswered: [], untyped: false } });
 }
 
 const subscribe = (listener: () => void) => {

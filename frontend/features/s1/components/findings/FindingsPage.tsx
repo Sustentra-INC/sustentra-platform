@@ -1,12 +1,14 @@
 "use client";
 
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 
 import { liveResultsFromRecalculation, rowOfLine } from "../../adapters/recalculationResultsAdapter";
 import { getEvidenceTree, type EvidenceTree } from "../../api/evidenceTree";
-import { getFindingsFields, getReviewTrail, type TrailPage } from "../../api/findingsPage";
+import { getFindingsFields, getReviewBasis, getReviewTrail, type FieldId, type TrailPage } from "../../api/findingsPage";
 import { getRecalculation, type Recalculation } from "../../api/recalculation";
 import { userFacingApiError } from "../../api/s1Backend";
+import { signoffCode, type ShownPage, type SignoffState } from "../../api/signoffs";
 import { shownDataScope } from "../../constants/dataScope";
 import { UnsavedDialog, type LeaveGuard } from "../../document-panel/leave";
 import type { EngagementConfig } from "../../types";
@@ -14,11 +16,13 @@ import type { Finding } from "../../types/verification";
 import { detailRows } from "../../utils/findingsPage";
 import { formatReportingPeriod } from "../../utils/formatPeriod";
 import { pageFigures } from "../../utils/pageFigures";
+import { acceptedBy } from "../../utils/verificationPage";
 import { buildResultBoxes } from "../../utils/verificationTable";
 import { ASSURANCE_STANDARD_OPTIONS, DEFAULT_MATERIALITY, METHODOLOGY_OPTIONS } from "../SetupScreen";
 import { followSignoffRefusal, SignOffContext } from "../SignOff";
-import { Box } from "./Box";
-import { dropDrafts, loaded, save, unsavedFindings, waitingFields } from "./drafts";
+import { ApiError } from "../../../../lib/api";
+import { Boundary, Box } from "./Box";
+import { changedSinceShown, dropDrafts, loaded, save, shownVersions, unsavedFindings, waitingFields } from "./drafts";
 import { FieldInput, FieldsContext, type FieldsContextValue } from "./FieldInput";
 import { ReviewTrail } from "./ReviewTrail";
 import { DetailTable, SummaryTable } from "./VerificationSummary";
@@ -59,7 +63,9 @@ function useRead<T>(key: string, read: () => Promise<T>, onError: (error: unknow
     setState({ key });
     setAttempt((n) => n + 1);
   }, [key]);
-  return { ...current, retry };
+  /** Reads it again with what is there still on the screen. */
+  const reread = useCallback(() => setAttempt((n) => n + 1), []);
+  return { ...current, retry, reread };
 }
 
 function Failed({ lead, error, retry }: { lead: string; error: string; retry: () => void }) {
@@ -73,6 +79,69 @@ function Failed({ lead, error, retry }: { lead: string; error: string; retry: ()
   );
 }
 
+/** The two tables, worked out from one read of the figures. What is on the screen is kept for a sign-off to name. */
+function Results({
+  data,
+  states,
+  findings,
+  onShown,
+}: {
+  data: { result: Recalculation; tree: EvidenceTree | null; basis: string };
+  states: ReadonlyMap<string, SignoffState> | undefined;
+  findings: Finding[];
+  onShown: (shown: { basis: string; accepted: string[] } | null) => void;
+}) {
+  const drawn = useMemo(() => {
+    const { result, tree } = data;
+    const live = liveResultsFromRecalculation(result);
+    const calcLines = result.calculation_lines ?? [];
+    return {
+      live,
+      calcLines,
+      tree,
+      boxes: buildResultBoxes(live.lines, undefined, live.boxTotals),
+      opens: new Set([...calcLines, ...(result.calculation_unplaced ?? [])].map(rowOfLine)),
+      tolerancePct: result.tolerance_pct,
+      blocked: result.gwp_blocked ?? null,
+    };
+  }, [data]);
+  const figures = pageFigures({
+    lines: drawn.live.lines,
+    boxes: drawn.boxes,
+    tree: drawn.tree,
+    calcLines: drawn.calcLines,
+    states,
+    opens: drawn.opens,
+    rowsIncomplete: drawn.tree === null,
+  });
+  const { rows, others } = detailRows(figures, drawn.live.lines, drawn.calcLines, findings);
+  useEffect(() => {
+    onShown({ basis: data.basis, accepted: drawn.calcLines.filter((l) => acceptedBy(states, l.key)).map((l) => l.key) });
+    return () => onShown(null);
+  });
+  return (
+    <>
+      {drawn.blocked ? (
+        <p className="s1-vw-red" role="alert">
+          {drawn.blocked}
+        </p>
+      ) : null}
+      <SummaryTable figures={figures} tolerancePct={drawn.tolerancePct} />
+      <DetailTable rows={rows} others={others} tolerancePct={drawn.tolerancePct} />
+    </>
+  );
+}
+
+/** Shows the person the first of these fields: its box opened, the field focused and scrolled into view. */
+function goToField(page: HTMLElement | null, ids: FieldId[]) {
+  const input = [...(page?.querySelectorAll<HTMLElement>(".s1-fc-field textarea, .s1-fc-field input") ?? [])].find((el) => ids.some((id) => el.id === `s1-fc-${id}`));
+  if (!input) return;
+  const body = input.closest<HTMLElement>(".s1-mr-card__body");
+  if (body?.hidden) flushSync(() => body.parentElement?.querySelector<HTMLButtonElement>(".s1-mb-boxtoggle")?.click());
+  input.focus();
+  input.scrollIntoView?.({ block: "center" });
+}
+
 export function FindingsPage({
   engagement,
   findings,
@@ -80,6 +149,7 @@ export function FindingsPage({
   canWrite,
   onError,
   onGuard,
+  onChangedElsewhere,
 }: {
   engagement: EngagementConfig;
   /** The findings registered on Verification. */
@@ -90,11 +160,14 @@ export function FindingsPage({
   onError: (error: unknown) => boolean;
   /** The page's say before it is left with something typed and not saved. */
   onGuard?: (guard: LeaveGuard | null) => void;
+  /** A sign-off was refused because something changed: Engagement setup and the findings are read again. */
+  onChangedElsewhere?: () => void;
 }) {
   const engagementId = engagement.engagementId;
   const scope = `${userId ?? ""}|${engagementId}`;
   const signOffs = useContext(SignOffContext);
   const [saves, setSaves] = useState(0);
+  const page = useRef<HTMLElement>(null);
   const onRefused = useCallback(
     (error: unknown) => {
       if (!onError(error) && signOffs) followSignoffRefusal(signOffs, error);
@@ -107,9 +180,17 @@ export function FindingsPage({
     signOffs?.refresh();
   };
 
-  const figuresRead = useRead<{ result: Recalculation; tree: EvidenceTree | null }>(
+  const figuresRead = useRead<{ result: Recalculation; tree: EvidenceTree | null; basis: string }>(
     engagementId,
     async () => {
+      // Read before the figures, so a change between the two is refused at signing. Without it nothing can be signed.
+      const basis = await getReviewBasis(engagementId).then(
+        (r) => r.basis,
+        (error: unknown) => {
+          onError(error);
+          return "";
+        }
+      );
       // The tree is read on its own, as on Verification: without it the page still shows, with what it has.
       const tree = getEvidenceTree(engagementId).catch((error: unknown) => {
         onError(error);
@@ -117,7 +198,7 @@ export function FindingsPage({
       });
       const [result, rows] = await Promise.all([getRecalculation(engagementId), tree]);
       if (result.engagement_id !== engagementId) throw new Error("");
-      return { result, tree: rows };
+      return { result, tree: rows, basis };
     },
     onError,
     null
@@ -143,10 +224,10 @@ export function FindingsPage({
     onSaved,
   };
 
-  /** Sends what is waiting; true when nothing typed is left unsaved. */
+  /** Sends what is waiting; true when no field is left unsaved or changed by someone else. */
   const flush = async () => {
     await Promise.all(waitingFields(scope).map((field) => save(scope, engagementId, field, onRefused, onSaved)));
-    return !unsavedFindings(scope);
+    return !waitingFields(scope).length;
   };
   const flushRef = useRef(flush);
   useEffect(() => {
@@ -166,45 +247,18 @@ export function FindingsPage({
 
   const states = signOffs?.unread ? undefined : signOffs?.states;
   const data = figuresRead.data;
-  const drawn = useMemo(() => {
-    if (!data) return null;
-    const { result, tree } = data;
-    const live = liveResultsFromRecalculation(result);
-    const calcLines = result.calculation_lines ?? [];
-    return {
-      live,
-      calcLines,
-      tree,
-      boxes: buildResultBoxes(live.lines, undefined, live.boxTotals),
-      opens: new Set([...calcLines, ...(result.calculation_unplaced ?? [])].map(rowOfLine)),
-      tolerancePct: result.tolerance_pct,
-      blocked: result.gwp_blocked ?? null,
-    };
-  }, [data]);
+  const onScreen = useRef<{ basis: string; accepted: string[] } | null>(null);
+  const onShown = useCallback((shown: { basis: string; accepted: string[] } | null) => {
+    onScreen.current = shown;
+  }, []);
 
   const verification = () => {
     if (figuresRead.error !== undefined) return <Failed lead="Could not load the results." error={figuresRead.error} retry={figuresRead.retry} />;
-    if (!drawn) return <p className="s1-muted">Assembling the results…</p>;
-    const figures = pageFigures({
-      lines: drawn.live.lines,
-      boxes: drawn.boxes,
-      tree: drawn.tree,
-      calcLines: drawn.calcLines,
-      states,
-      opens: drawn.opens,
-      rowsIncomplete: drawn.tree === null,
-    });
-    const { rows, others } = detailRows(figures, drawn.live.lines, drawn.calcLines, findings);
+    if (!data) return <p className="s1-muted">Assembling the results…</p>;
     return (
-      <>
-        {drawn.blocked ? (
-          <p className="s1-vw-red" role="alert">
-            {drawn.blocked}
-          </p>
-        ) : null}
-        <SummaryTable figures={figures} tolerancePct={drawn.tolerancePct} />
-        <DetailTable rows={rows} others={others} tolerancePct={drawn.tolerancePct} />
-      </>
+      <Boundary of={data} onRetry={figuresRead.reread}>
+        <Results data={data} states={states} findings={findings} onShown={onShown} />
+      </Boundary>
     );
   };
 
@@ -221,9 +275,58 @@ export function FindingsPage({
   ];
   const materiality = (engagement.materialityThreshold ?? DEFAULT_MATERIALITY).replace("%", "");
 
+  /** What the page shows, as a sign-off names it. With no figures drawn, the empty basis is refused. */
+  const shownNow = (): ShownPage => {
+    const [name, engagementName, , regulation, methodology, standard, dataScope, level] = overview.map(([, value]) => value ?? "");
+    return {
+      basis: onScreen.current?.basis ?? "",
+      accepted: onScreen.current?.accepted ?? [],
+      fields: shownVersions(scope),
+      overview: {
+        company_name: name!,
+        engagement_name: engagementName!,
+        period_start: start ?? "",
+        period_end: end ?? "",
+        regulation: regulation!,
+        methodology: methodology!,
+        assurance_standard: standard!,
+        data_scope: dataScope!,
+        assurance_level: level!,
+        materiality,
+      },
+      findings: findings.map((f) => ({ data_point_id: f.dataPointId ?? "", label: f.dataPointLabel ?? "", sentence: f.sentence ?? "", status: f.status ?? "" })),
+    };
+  };
+
+  /** The page changed under the person: it is read again, and what someone else typed is shown beside theirs. */
+  const readAgain = async (error: unknown) => {
+    if (signoffCode(error) !== "page_changed") return;
+    figuresRead.reread();
+    setSaves((n) => n + 1);
+    signOffs?.refresh();
+    onChangedElsewhere?.();
+    const ids = ((error as ApiError).body as { fields?: FieldId[] }).fields ?? [];
+    if (!ids.length) return;
+    try {
+      changedSinceShown(scope, ids, (await getFindingsFields(engagementId)).items);
+    } catch (failed) {
+      onError(failed);
+      return;
+    }
+    goToField(page.current, ids);
+  };
+  const signing = {
+    before: async () => {
+      if (await flush()) return shownNow();
+      goToField(page.current, waitingFields(scope));
+      return null;
+    },
+    onRefusal: (error: unknown) => void readAgain(error),
+  };
+
   return (
     <FieldsContext.Provider value={fields}>
-      <section className="s1-content s1-mb s1-fc">
+      <section ref={page} className="s1-content s1-mb s1-fc">
         <header className="s1-ws-header">
           <div className="s1-ws-header__id">
             <h1>Findings and conclusions</h1>
@@ -284,7 +387,7 @@ export function FindingsPage({
             trailRead.error !== undefined ? (
               <Failed lead="Could not load." error={trailRead.error} retry={trailRead.retry} />
             ) : trailRead.data ? (
-              <ReviewTrail pages={trailRead.data} canWrite={canWrite} before={flush} onChanged={() => setSaves((n) => n + 1)} />
+              <ReviewTrail pages={trailRead.data} canWrite={canWrite} signing={signing} onChanged={() => setSaves((n) => n + 1)} />
             ) : null
           }
         </Box>

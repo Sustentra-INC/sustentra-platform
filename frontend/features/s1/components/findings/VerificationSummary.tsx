@@ -91,7 +91,7 @@ export function SummaryTable({ figures, tolerancePct }: { figures: ReturnType<ty
           {figures.s1Notes.map((text) => (
             <span key={text}>{text}</span>
           ))}
-          <CountedAsZeroNote labels={zero} />
+          {zero.length ? <CountedAsZeroNote labels={zero} /> : null}
         </div>
       ) : null}
     </>

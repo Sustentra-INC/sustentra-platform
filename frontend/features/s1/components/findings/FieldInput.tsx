@@ -70,8 +70,13 @@ export function FieldInput({ field, label, showLabel = true }: { field: FieldId;
     timer.current = window.setTimeout(send, SAVE_AFTER_MS);
   };
   const id = `s1-fc-${field}`;
+  const failed = Boolean(draft?.theirs || draft?.problem);
+  const problemId = `${id}-problem`;
   const props = {
     id,
+    dir: "auto" as const,
+    "aria-invalid": failed || undefined,
+    "aria-describedby": failed ? problemId : undefined,
     value: draft?.value ?? saved?.value ?? "",
     readOnly: ctx.readOnly || ctx.unread,
     "aria-label": showLabel ? undefined : label,
@@ -91,11 +96,11 @@ export function FieldInput({ field, label, showLabel = true }: { field: FieldId;
       {number ? <input {...props} className="s1-input s1-fc-number" type="text" inputMode="decimal" /> : <textarea {...props} className="s1-textarea" rows={3} />}
       {draft?.theirs ? (
         <div className="s1-fc-conflict" role="alert">
-          <span className="s1-fc-problem">
+          <span id={problemId} className="s1-fc-problem">
             Not saved. Changed by {draft.theirs.updated_by}
             {draft.theirs.updated_at ? ` · ${formatSavedAt(draft.theirs.updated_at)}` : ""}
           </span>
-          <blockquote className="s1-fc-theirs">{draft.theirs.value}</blockquote>
+          <blockquote className="s1-fc-theirs" dir="auto">{draft.theirs.value}</blockquote>
           <span className="s1-fc-actions">
             <button
               type="button"
@@ -114,7 +119,7 @@ export function FieldInput({ field, label, showLabel = true }: { field: FieldId;
           </span>
         </div>
       ) : draft?.problem ? (
-        <span className="s1-fc-problem" role="alert">
+        <span id={problemId} className="s1-fc-problem" role="alert">
           Not saved: {reason(draft.problem)}{" "}
           <button className="s1-linklike" type="button" onClick={send}>
             Retry
