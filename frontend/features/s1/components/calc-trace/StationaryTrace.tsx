@@ -1091,8 +1091,7 @@ function AcceptButton({ accept, target, name, unsaved }: { accept: AcceptProps; 
     if (!sign || sign.readOnly || (signed && !stale)) return;
     await save(
       async (ctx) => {
-        if (stale && mine) await cancel(ctx);
-        ctx.onState(await ctx.post(target, "sign"));
+        ctx.onState(await ctx.post(target, "sign")); // a stale signature is replaced in this one step
       },
       (error) => {
         const code = signoffCode(error);
