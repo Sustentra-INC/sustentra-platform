@@ -10,7 +10,7 @@ import pytest
 from backend.app.api import assistant
 from backend.scripts import ask_eval
 from backend.tests.db.test_ask_sustentra_db import FakeModel, says, tools, use
-from backend.tests.db.test_engagements import _admin, pytestmark  # noqa: F401
+from backend.tests.db.test_engagements import _admin, pytestmark, seeded  # noqa: F401 - another module may have left its own organizations
 
 
 def test_it_prints_each_question_its_answer_and_why_something_was_left_out(

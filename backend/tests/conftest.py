@@ -236,6 +236,9 @@ def accept_when_none_is_attached(monkeypatch: pytest.MonkeyPatch) -> None:
         engagement = {"methodology_gwp": gwp_accepted(), "methodology_ef_sources": ef_accepted(), **engagement}
         return recalculate(self, engagement, *args, **kwargs)
 
+    if getattr(attach, "only_stored", False):  # already so: a test that runs the script
+        return
+
     async def attach_only_stored(db: Any, engagement: dict) -> dict:  # no stored Methodology row: nothing attached
         from backend.app.services import ef_source, workpaper_item_service
 
@@ -263,5 +266,6 @@ def accept_when_none_is_attached(monkeypatch: pytest.MonkeyPatch) -> None:
             keep["methodology_ef_sources"] = out["methodology_ef_sources"]  # a stored factor row, accepted or not
         return keep
 
+    attach_only_stored.only_stored = True  # type: ignore[attr-defined]
     monkeypatch.setattr(EngagementRecalculationService, "recalculate", accepted_when_nothing_attached)
     monkeypatch.setattr(methodology_gwp, "attach_choice", attach_only_stored)
