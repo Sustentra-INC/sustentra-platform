@@ -1103,7 +1103,8 @@ def _checked_value(reading: Any, target: Mapping[str, Any], part_lines: Sequence
             if parsed is None:
                 return "invalid_value"
             number = parsed
-        figure, flags = None, ()
+        figure: str | None = None
+        flags: tuple[str, ...] = ()
         if said is not None and scales is not None:
             places = [x for x in (line, usage) if x is not None] or scales.cited(str(reading.line), raw, all_lines)
             factor = scales.factor(replace(said, value=raw), _unit_key(unit), places, str(reading.quote))
