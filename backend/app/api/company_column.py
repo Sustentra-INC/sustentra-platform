@@ -459,7 +459,8 @@ async def decide_company_value(
     with _refusals():
         updated = await run_in_threadpool(partial(
             column.decide, record, spec, body.action, value=body.value, unit=body.unit, document_id=body.document_id,
-            sheet=body.sheet, cell=body.cell, reason=body.reason, read_cell=reader, actor=actor, now=now))
+            sheet=body.sheet, cell=body.cell, reason=body.reason, read_cell=reader, actor=actor, now=now,
+            line_key=line_key or ""))
         event = await line_store.append(
             db, org_id=engagement["org_id"], engagement_id=engagement["id"], line_key=line_key, stream=stream,
             target=column.TARGET, target_id=value_id, side=column.TARGET,
