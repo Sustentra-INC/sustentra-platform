@@ -65,7 +65,7 @@ function answerOf(id: string, rest: string): unknown {
     };
   }
   if (rest === "/workpaper-items") {
-    return { items: a ? [item("ask", ASK.id, ASK), item("finding", FINDING.id, FINDING), item("examination", "ALPHA-row", { dataPointId: "ALPHA-row", examinationState: "examined_no_exceptions", nextActionWith: "none", examinedBy: "ALPHA person" })] : [] };
+    return { items: a ? [item("ask", ASK.id, ASK), item("finding", FINDING.id, FINDING), item("examination", "ALPHA-row", { dataPointId: "ALPHA-row", examinationState: "examined_no_exceptions", nextActionWith: "none", examinedBy: "ALPHA person" }), ...theirItems] : [] };
   }
   if (rest.startsWith("/workpaper-items/")) return { payload: {} };
   if (rest === "/evidence/arrivals") {
@@ -81,7 +81,10 @@ function answerOf(id: string, rest: string): unknown {
 
 const names = [["ENG-1", "First engagement"], ["ENG-2", "Second engagement"], ["ENG-3", "Third engagement"]];
 let made: string[][] = [];
-const rows = () => [...names, ...made].map(([id, name]) => row(id, name));
+/** What a colleague changed on the first engagement since, and the items they saved there. */
+let changed: Record<string, unknown> = {};
+let theirItems: unknown[] = [];
+const rows = () => [...names, ...made].map(([id, name]) => ({ ...row(id, name), ...(id === "ENG-1" ? changed : {}) }));
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 /** How a call is answered: as it is, a server error, or held until `release()`. */
 type How = "ok" | "fail" | "hold";
@@ -121,6 +124,8 @@ beforeEach(() => {
   saves = [];
   patches = [];
   made = [];
+  changed = {};
+  theirItems = [];
   vi.stubGlobal("fetch", fetchMock);
   window.matchMedia = ((q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
   Element.prototype.scrollTo = (() => {}) as unknown as typeof Element.prototype.scrollTo;
@@ -282,26 +287,87 @@ describe("switching to another engagement", () => {
     expect(text()).not.toContain("ALPHA");
   });
 
-  it("a Setup save of the first that fails after the switch says nothing on the second, and waits with what was typed in the first", async () => {
+  const LOST = "Your last change wasn't saved";
+  const lostNotices = () => screen.queryAllByRole("alert").filter((a) => a.textContent?.startsWith(LOST));
+
+  it.each([["while the second is open", false], ["once the first is open again", true]])("a Setup save of the first that fails %s is said at once, and never puts a colleague's period back", async (_when, backFirst) => {
     await open("setup");
     const name = () => screen.getByLabelText("Engagement name") as HTMLInputElement;
-    const alerts = () => screen.queryAllByRole("button", { name: "Retry" });
-    how = (id, rest, method) => (method === "PATCH" ? "hold" : "ok");
+    how = (_id, _rest, method) => (method === "PATCH" ? "hold" : "ok");
     fireEvent.change(name(), { target: { value: "ALPHA renamed" } });
     await switchTo("Second engagement"); // sends it
     expect(patches.map((p) => [p.id, p.body.name])).toEqual([["ENG-1", "ALPHA renamed"]]);
     await go("Engagement setup");
-    await act(async () => held.forEach((h) => h.release(true)));
+    expect(lostNotices()).toHaveLength(0);
+    changed = { reporting_period_end: "2025-06-30", updated_at: "2026-10-02T00:00:00Z" };
+    if (backFirst) await switchTo("First engagement");
+    await act(async () => held.splice(0).forEach((h) => h.release(true)));
     await settle();
-    expect(name()).toHaveValue("Second engagement");
-    expect(alerts()).toHaveLength(0);
+    expect(lostNotices().map((a) => a.textContent)).toEqual([`${LOST}Dismiss`]); // at once, naming nothing
+    if (!backFirst) expect(text()).not.toContain("ALPHA");
     how = () => "ok";
-    await switchTo("First engagement");
+    if (!backFirst) await switchTo("First engagement");
     await go("Engagement setup");
     await settle();
-    expect(name()).toHaveValue("ALPHA renamed");
-    fireEvent.click(alerts()[0]);
+    // The server's copy, and no Retry that would send the old page.
+    expect(name()).toHaveValue("First engagement");
+    expect(screen.queryAllByRole("button", { name: "Retry" })).toHaveLength(0);
+    fireEvent.change(name(), { target: { value: "ALPHA again" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await settle();
-    expect(patches.map((p) => [p.id, p.body.name])).toEqual([["ENG-1", "ALPHA renamed"], ["ENG-1", "ALPHA renamed"]]);
+    expect(patches.slice(1).map((p) => [p.id, p.body.name, p.body.reporting_period_end])).toEqual([["ENG-1", "ALPHA again", "2025-06-30"]]);
+    fireEvent.click(within(lostNotices()[0]).getByRole("button", { name: "Dismiss" }));
+    expect(lostNotices()).toHaveLength(0);
+  });
+
+  it("a Setup save of the first that is stored once the first is open again shows there, and is not put back by the next one", async () => {
+    await open("setup");
+    const name = () => screen.getByLabelText("Engagement name") as HTMLInputElement;
+    how = (_id, _rest, method) => (method === "PATCH" ? "hold" : "ok");
+    fireEvent.change(name(), { target: { value: "ALPHA renamed" } });
+    await switchTo("Second engagement");
+    await switchTo("First engagement");
+    await go("Engagement setup");
+    changed = { name: "ALPHA renamed", updated_at: "2026-10-02T00:00:00Z" };
+    await act(async () => held.splice(0).forEach((h) => h.release()));
+    await settle();
+    expect(name()).toHaveValue("ALPHA renamed");
+    expect(lostNotices()).toHaveLength(0);
+  });
+
+  it("an examination of the first that could not be saved gives way to a colleague's, and says so", async () => {
+    await open("verification");
+    how = (_id, _rest, method) => (method === "PUT" ? "fail" : "ok");
+    fireEvent.click(screen.getByRole("button", { name: "Examine mobile" }));
+    await settle();
+    await switchTo("Second engagement");
+    await settle();
+    expect(saves).toHaveLength(1);
+    expect(text()).not.toContain(LOST);
+    how = () => "ok";
+    theirItems = [item("examination", "vr:s1-mobile", { dataPointId: "vr:s1-mobile", examinationState: "finding_raised", nextActionWith: "verifier" })];
+    await switchTo("First engagement");
+    await settle();
+    await go("Verification");
+    expect(text()).toContain("vr:s1-mobile finding_raised");
+    expect(lostNotices()).toHaveLength(1);
+    expect(saves).toHaveLength(1);
+  });
+
+  it("an examination of the first whose save fails once the second is open is said there at once, and saved in the first later", async () => {
+    await open("verification");
+    how = (_id, _rest, method) => (method === "PUT" ? "hold" : "ok");
+    fireEvent.click(screen.getByRole("button", { name: "Examine mobile" }));
+    await settle();
+    await switchTo("Second engagement");
+    await act(async () => held.splice(0).forEach((h) => h.release(true)));
+    await settle();
+    expect(lostNotices().map((a) => a.textContent)).toEqual([`${LOST}Dismiss`]);
+    how = () => "ok";
+    await switchTo("First engagement");
+    await settle();
+    expect(saves.map((s) => s.id)).toEqual(["ENG-1", "ENG-1"]);
+    await go("Verification");
+    expect(text()).toContain("vr:s1-mobile examined_no_exceptions");
   });
 });

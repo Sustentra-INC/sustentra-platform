@@ -72,7 +72,7 @@ import { AddToRequestsModal } from "../components/AddToRequestsModal";
 import { useToast } from "../components/Toast";
 import { andThen } from "../requests/maybePromise";
 import { DocumentPanel, DocumentReview, type LeaveGuard } from "../document-panel/DocumentPanel";
-import { AFTER_LEAVING, SESSION_ENDED, answered, awaitingAnswer, noAnswerCame, refusedSignedOut, type AfterLeaving } from "../document-panel/afterLeaving";
+import { AFTER_LEAVING, LAST_CHANGE_LOST, SESSION_ENDED, answered, awaitingAnswer, noAnswerCame, refusedSignedOut, type AfterLeaving } from "../document-panel/afterLeaving";
 import { TypedGuard } from "../document-panel/leave";
 import { neighbourOf, type ListedDocument } from "../document-panel/order";
 import { recordMessage } from "../document-panel/recordClient";
@@ -408,12 +408,14 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const ended = useRef(false);
   // Edits a document could not save when it went away. Said on every screen, as the reviewer may be on any.
   // Each names its document, so it is said only in that document's engagement, and waits there.
-  const [lostEdits, setLostEdits] = useState<(WorkspaceProblem & { engagementId: string })[]>([]);
+  // One that names nothing (`engagementId: null`) is said at once, whatever is open.
+  const [lostEdits, setLostEdits] = useState<(WorkspaceProblem & { engagementId: string | null })[]>([]);
   const addLostEdit = useCallback(
-    (lost: WorkspaceProblem & { engagementId: string }) =>
+    (lost: WorkspaceProblem & { engagementId: string | null }) =>
       setLostEdits((cur) => [...cur.filter((l) => l.title !== lost.title || l.engagementId !== lost.engagementId), lost]),
     []
   );
+  const sayLastChangeLost = useCallback((title: string = LAST_CHANGE_LOST) => addLostEdit({ title, message: "", engagementId: null }), [addLostEdit]);
   const verification = useVerificationStore(
     persisted?.examinations ?? (dataMode === "fixture" ? seedExaminations : {}),
     persisted?.findings ?? [],
@@ -612,10 +614,12 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         });
       }
     },
-    onError: (error) => {
+    onError: (error, engagementId) => {
       if (handleSessionEnded(error)) return;
-      setBackendError({ title: "Your last change wasn't saved", message: userFacingApiError(error) });
+      if (!stillOpen(engagementId)) sayLastChangeLost();
+      else setBackendError({ title: LAST_CHANGE_LOST, message: userFacingApiError(error) });
     },
+    onDropped: () => sayLastChangeLost(),
   });
   const [setupSave, setSetupSave] = useState<Omit<SetupSaveInfo, "onSaveNow">>({
     state: "idle",
@@ -628,8 +632,9 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const [facilitiesNotSaved, setFacilitiesNotSaved] = useState<Record<string, string>>({});
   /** The last Setup save that failed, kept so Retry sends it again. */
   const failedSave = useRef<EngagementConfig | null>(null);
-  /** A Setup save that failed after its engagement was left: said, and kept for Retry, when it is opened again. */
-  const failedAfterLeaving = useRef(new Map<string, { config: EngagementConfig; save: Omit<SetupSaveInfo, "onSaveNow"> }>());
+  /** Counts the engagements opened: a Setup save sent before its engagement was left is not that page's any more, even
+   *  when the same engagement is open again. */
+  const openings = useRef(0);
   /** The server's last answer for each engagement (GET or PATCH): a save sends its complete `settings` back. */
   const lastAnswer = useRef(new Map<string, BackendEngagement>());
   /** The server refused a Setup save with 403: this user can read Setup but not change it. */
@@ -993,13 +998,6 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     setEngagement(engagementFromBackend(row));
     rememberEngagement(row.id);
     clearLeftEngagement("loading");
-    const failed = failedAfterLeaving.current.get(row.id);
-    if (failed) {
-      failedAfterLeaving.current.delete(row.id);
-      setEngagement(failed.config);
-      setSetupSave(failed.save);
-      failedSave.current = failed.config; // what was typed stays on the page
-    }
     void refreshBackendWorkspace(undefined, row.id);
   }
 
@@ -1007,6 +1005,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
    *  are slow or fail. Its findings, examinations, document decisions and requests are `useWorkpaperSync`'s to clear,
    *  because it also keeps what was not saved. What is held per engagement or per document stays. */
   function clearLeftEngagement(next: ContainerState) {
+    openings.current += 1;
     setEvidenceItems([]);
     setWorkspaceFields([]);
     setReviewValues([]);
@@ -1123,36 +1122,42 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       runningSaves.current.delete(engagementId);
       const left = leftSaves.current.get(engagementId);
       leftSaves.current.delete(engagementId);
-      if (left) void persistEngagement(left);
+      if (left) void persistEngagement(left, true);
       else if (pendingSave.current?.engagementId === engagementId && saveTimer.current === null) flushEngagementSave();
     });
     runningSaves.current.set(engagementId, save);
     return save;
   }
 
-  function persistEngagement(config: EngagementConfig): Promise<void> {
-    return runSave(config.engagementId, () => sendEngagement(config));
+  /** `afterLeaving`: what was still waiting when its engagement was left. */
+  function persistEngagement(config: EngagementConfig, afterLeaving = false): Promise<void> {
+    return runSave(config.engagementId, () => sendEngagement(config, afterLeaving));
   }
 
   async function savesDone() {
     while (runningSaves.current.size) await Promise.allSettled([...runningSaves.current.values()]);
   }
 
-  async function sendEngagement(config: EngagementConfig) {
+  async function sendEngagement(config: EngagementConfig, afterLeaving: boolean) {
     // Each section saves on its own: one that cannot be saved yet keeps its last saved value in this save, and the
     // rest go through.
     const { payload, problems } = setupSavePayload(config, savedConfigOf(config.engagementId));
     // Nothing differs from the server's last answer: no request (it would only log a Setup change that changed nothing).
     const last = lastAnswer.current.get(config.engagementId);
     const carriesFacilities = facilitiesEdited(payload, last?.settings ?? {});
-    // The save line is the open engagement's: one that was left says nothing on it, and its failure waits for it.
+    // The save line is the page's this save was made on. Once that was left, nothing is said on it and a failure is
+    // said at once instead. What was typed is not brought back: Retry would send the whole old page over what a
+    // colleague changed since.
+    const opening = afterLeaving || !stillOpen(config.engagementId) ? null : openings.current;
+    const onItsPage = () => opening === openings.current && stillOpen(config.engagementId);
     const say = (next: Parameters<typeof setSetupSave>[0], failed: EngagementConfig | null) => {
-      if (!stillOpen(config.engagementId)) return;
+      if (!onItsPage()) return;
       failedSave.current = failed;
       setSetupSave(next);
     };
     const sayFailed = (save: Omit<SetupSaveInfo, "onSaveNow">, retry: boolean) => {
-      if (!stillOpen(config.engagementId) && !leftSaves.current.has(config.engagementId)) failedAfterLeaving.current.set(config.engagementId, { config, save });
+      // A newer one of the same page still waits: it carries this one's changes too.
+      if (!onItsPage() && !leftSaves.current.has(config.engagementId)) sayLastChangeLost();
       say(save, retry ? config : null);
     };
     if (last && setupSaveChangesNothing(payload, last)) {
@@ -1164,7 +1169,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     savesInFlight.current += 1;
     try {
       const answer = await saveEngagement(payload, last);
-      if (stillOpen(config.engagementId)) failedSave.current = null;
+      if (onItsPage()) failedSave.current = null;
       // The facility list changed meanwhile: the page takes it, and says this page's changes were not saved.
       const facilities = takeAnswer(answer, config, carriesFacilities);
       const row = lastAnswer.current.get(answer.id) ?? answer;
@@ -1173,7 +1178,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       // server gave the saved entries (ids, initials) is taken, so nothing typed since is lost.
       if (stillOpen(row.id)) {
         const settled = !pendingSave.current && Object.keys(problems).length === 0;
-        setEngagement((current) => (settled && (current === config || current === facilities.page) ? withAnswer(current, row) : adoptSavedEntries(current, row)));
+        // Opened again meanwhile, the page still shows what the server had before this save.
+        setEngagement((current) => (settled && (!onItsPage() || current === config || current === facilities.page) ? withAnswer(current, row) : adoptSavedEntries(current, row)));
         if (pendingSave.current) pendingSave.current = adoptSavedEntries(pendingSave.current, row);
       }
       const left = leftSaves.current.get(row.id);
@@ -1543,8 +1549,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       await workpaper.whenSaved("document", documentId);
     }
     const { payload, reread } = await moveEvidenceDocument(id, documentId, move, choice);
-    if (!stillOpen(id)) return;
     if (dataMode === "backend") workpaper.markSaved("document", documentId, payload);
+    if (!stillOpen(id)) return;
     setDocumentDecisions((cur) => ({ ...cur, [documentId]: payload }));
     void refreshEvidenceActivity(id);
     if (reread && dataMode === "backend") void rereadAs(documentId, reread.canonical_type_id, reread.type_name);
@@ -1558,8 +1564,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       await workpaper.whenSaved("document", documentId);
     }
     const { payload } = await setDocumentFacility(id, documentId, facilityId, decisionsRef.current[documentId]?.facilityId ?? null);
-    if (!stillOpen(id)) return;
     if (dataMode === "backend") workpaper.markSaved("document", documentId, payload);
+    if (!stillOpen(id)) return;
     setDocumentDecisions((cur) => ({ ...cur, [documentId]: payload }));
     void refreshEvidenceActivity(id);
   }
@@ -2524,10 +2530,10 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     onForbidden: () => setSignoffsForbidden(true),
   };
 
-  const lostEditBanner = lostEdits.filter((l) => l.engagementId === engagement.engagementId).map((lostEdit) => (
+  const lostEditBanner = lostEdits.filter((l) => l.engagementId === null || l.engagementId === engagement.engagementId).map((lostEdit) => (
     <div className="s1-system-banner" role="alert" key={lostEdit.title}>
       <strong>{lostEdit.title}</strong>
-      <span>{lostEdit.message} </span>
+      {lostEdit.message ? <span>{lostEdit.message} </span> : null}
       <button className="s1-button" type="button" onClick={() => setLostEdits((cur) => cur.filter((l) => l !== lostEdit))}>
         Dismiss
       </button>
@@ -2552,7 +2558,11 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       return previous === undefined ? undefined : { previous: open(previous), next: open(next) };
     };
     const fileName = item?.filename ?? "the document";
-    const left: Left = (what, why = "") => addLostEdit({ ...AFTER_LEAVING[what](fileName, why), engagementId: engagement.engagementId });
+    const left: Left = (what, why = "") => {
+      addLostEdit({ ...AFTER_LEAVING[what](fileName, why), engagementId: engagement.engagementId });
+      // Another engagement is open: said there at once, without the file's name.
+      if (what !== "changed" && !stillOpen(engagement.engagementId)) sayLastChangeLost(what === "unsure" ? SESSION_ENDED.unsure : undefined);
+    };
 
     const correctValue = (value: ReviewValue, next: { value: string; unit: string }, reason: string | undefined, isOpen: () => boolean) =>
       saveDecision({

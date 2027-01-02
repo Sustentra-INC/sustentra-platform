@@ -279,14 +279,17 @@ describe("something sent that fails after its document was left", () => {
     expect(await banner("Your changes to jan.pdf weren't saved")).toHaveTextContent("Something went wrong on our side. Try again.");
   });
 
-  it("is not named on another engagement's screens: it waits on its own", async () => {
+  it.each([
+    [500, "Your last change wasn't saved", "Your changes to jan.pdf weren't saved"],
+    [504, "Your last change may not have been saved.", "jan.pdf may not have saved"], // no answer: nobody knows
+  ])("(%i) is said at once on another engagement's screens without the file's name, and with it on its own", async (status, nameless, named) => {
     server.record = false;
     await openDocument();
     fireEvent.click(await screen.findByRole("button", { name: "Correct" }));
     const boxes = within(document.querySelector<HTMLFormElement>(".s1-xr-edit")!).getAllByRole("textbox");
     fireEvent.change(boxes[0], { target: { value: "412" } });
     fireEvent.change(boxes[boxes.length - 1], { target: { value: "Read wrong" } });
-    const fail = answers(500, { detail: "Internal" });
+    const fail = answers(status, { detail: "Internal" });
     fireEvent.click(screen.getByRole("button", { name: "Save correction" }));
     await close();
     const open = async (name: string) => {
@@ -297,9 +300,10 @@ describe("something sent that fails after its document was left", () => {
     };
     await open("Bolt");
     await fail();
+    expect(await banner(nameless)).toHaveTextContent(new RegExp(`^${nameless}Dismiss$`));
     expect(document.body).not.toHaveTextContent("jan.pdf");
     await open("Acme");
-    expect(await banner("Your changes to jan.pdf weren't saved")).toBeInTheDocument();
+    expect(await banner(named)).toBeInTheDocument();
   });
 
   it("so are an Accept, a rejection and an Accept all in the review of the values one by one", async () => {
