@@ -253,3 +253,13 @@ def test_ten_and_hundred_thousands_are_held(tmp_path: Path, unit: str) -> None:
     for head, last in ((f"Usage ({unit})", []), ("Usage", [unit])):
         rows = [[READERS["stationary"][2]], [*PERIOD, head, *(["Unit"] if last else [])], *[[*line, *last] for line in lines]]
         assert _figures(_items(tmp_path, "stationary", rows)) == [(125, True), (1000, True)], head
+
+
+@pytest.mark.parametrize("note", ["All figures in 10,000 therms", "Figures in 100,000 therms", "Figures are in 10,000"])
+def test_a_note_in_ten_or_hundred_thousands_is_never_silent(tmp_path: Path, note: str) -> None:
+    assert _figures(_items(tmp_path, "stationary", _table("stationary", ["Usage (therms)"], ["1,250"], note))) == [(125, True)]
+
+
+@pytest.mark.parametrize("line", ["Gas used Jan 31 10,000 therms", "Total usage 10,000 therms", "Total usage: 100,000 therms"])
+def test_ten_thousand_used_is_a_quantity(line: str) -> None:
+    assert marks_in(line) == []

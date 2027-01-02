@@ -193,12 +193,10 @@ def _judged(text: str, token: re.Match[str], thermal: bool) -> Mark | None:
     stated = re.search(r"\bin\s*[(\[]?\s*$", before, re.I) is not None and _REACHES.search(before) is not None  # "Figures in M"
     beside = near.group("n") if near and not _YEAR.fullmatch(near.group("n")) else None
 
-    if (alone or stated) and not ahead and factor != 100 and not token.group("round") and kind in ("letter", "zeros", "one") and not token.groupdict().get("zerosmany"):
+    if (alone or stated) and not ahead and factor != 100 and kind in ("letter", "zeros", "one") and not token.groupdict().get("zerosmany"):
         return Mark(factor, start, end, heading_only=alone)
-    if token.group("round"):
-        whole = ahead is not None and re.match(r"\s*(?:[)\]]|\.?\s*$)", after[ahead.end(1):]) is not None
-        fits = whole and _UNIT_BEFORE.search(before) is None and (re.search(r"[(\[]\s*$", before) is not None or not before.strip())
-        return Mark(None, start, end, of, heading_only=True) if fits else None  # not "Therms (100,000 Btu)"
+    if token.group("round") and _UNIT_BEFORE.search(before) is not None and ahead:
+        return None  # "Therms (100,000 Btu)" says what a therm is
     if kind == "one":
         return _plain_thousand(text, start, end, factor, of, ahead, beside, before, after)
     if kind in ("letter", "glued", "suffix"):
@@ -209,7 +207,17 @@ def _judged(text: str, token: re.Match[str], thermal: bool) -> Mark | None:
                 word == "MN" or not (bracketed or alone or re.search(r"\bin\s+$", before, re.I))):
             return None  # Minnesota, a name
         if beside is None and (counted := _COUNTED_BEFORE.search(before)) is not None and not _DEFINES.search(before):
-            if ahead and not before[:counted.start()].strip() and not after[ahead.end(1):].strip(" ."):
+            lead = before[:counted.start()]
+            if not ahead and re.search(r"[(\[]\s*$", lead) and re.match(r"\s*[)\]]", after) and _RELEVANT.search(lead):
+                return Mark(None, counted.start(), end, of)  # "Usage (ten thousand)"
+            first = _FIGURE_BEFORE.search(lead)
+            if not ahead and not after.strip(" .)") and (not lead.strip(" (") or (re.search(r"\bin\s*$", lead, re.I) and _REACHES.search(lead))):
+                return Mark(None, counted.start(), end, of)  # "Figures in ten thousand"
+            if ahead and first is not None and not _YEAR.fullmatch(first.group("n")):
+                return Mark(None, counted.start(), end, of, beside=first.group("n"))  # "1,250 ten thousand therms"
+            if ahead and not after[ahead.end(1):].strip(" .)") and re.search(rf"(?<![a-z]){_USED}\s*$", lead, re.I):
+                return Mark(None, counted.start(), end, of)  # a heading: "Usage ten thousand therms"
+            if ahead and not lead.strip() and not after[ahead.end(1):].strip(" ."):
                 return Mark(None, counted.start(), end, of, heading_only=True)  # "ten thousand lb" as a unit
             if not re.search(r"(?:[(\[]|\bin|\bof|\bby)\s*$", before[:counted.start()], re.I) \
                     or re.search(r"\b(?:over|about|several|few|many)\s*-?\s*$", before, re.I):
@@ -321,6 +329,8 @@ def _plain_thousand(text: str, start: int, end: int, factor: int | None, of: str
         return mark if re.match(r"\s*(?:$|[)\].,;])", after) or (ahead and re.match(r"\s*(?:$|[)\].,;])", after[ahead.end():])) else None
     labelled = re.search(rf"(?:{_USED}|steam|total)\b[^\d]{{0,12}}(?<![\w.,/\-])({_FIGURE})\s*$", before, re.I)
     labelled = labelled or re.match(rf"\s*({_FIGURE})\s*$", before)
+    if labelled is not None and factor is None and len(_of_figure(labelled.group(1)).split(".")[0]) < 3:
+        labelled = None  # "Gas used Jan 31 10,000 therms" is a reading of 10,000
     if labelled is not None and ahead is not None and not _YEAR.fullmatch(labelled.group(1)):
         return replace(mark, factor=None, beside=labelled.group(1))  # "Steam used 410 1,000 lbs"
     rest = after[ahead.end(1):] if ahead else after
