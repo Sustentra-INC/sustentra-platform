@@ -471,18 +471,23 @@ def log_of_two_kinds(engagement: str, data: bytes, **read: Any) -> str:
     return document
 
 
-def accept_the_parts(parent: str) -> None:
-    found = rows("SELECT d.document_id AS id, d.evidence_id AS evidence, x.record->>'items' AS items FROM s1_documents d "
-                 "JOIN s1_extraction_results x ON x.document_id = d.document_id WHERE d.parent_document_id=$1", parent)
-    assert len(found) == 2
-    for part in found:
-        for item in json.loads(part["items"]):
+def accept_what_was_read(*documents: str) -> None:
+    for document in documents:
+        found = rows("SELECT d.evidence_id AS evidence, x.record->>'items' AS items FROM s1_documents d JOIN "
+                     "s1_extraction_results x ON x.document_id = d.document_id WHERE d.document_id=$1", document)[0]
+        for item in json.loads(found["items"]):
             if item.get("normalized_value") is None:
                 continue
-            response = req("PUT", f"/api/v1/evidence/{part['evidence']}/fields/{item['field_name']}/review", body={
-                "candidate": {**item, "evidence_id": part["evidence"], "document_id": part["id"]},
+            response = req("PUT", f"/api/v1/evidence/{found['evidence']}/fields/{item['field_name']}/review", body={
+                "candidate": {**item, "evidence_id": found["evidence"], "document_id": document},
                 "decision": "accepted"})
             assert response.status_code == 200, response.text
+
+
+def accept_the_parts(parent: str) -> None:
+    parts = rows("SELECT document_id AS id FROM s1_documents WHERE parent_document_id=$1 ORDER BY seq", parent)
+    assert len(parts) == 2
+    accept_what_was_read(*(part["id"] for part in parts))
 
 
 @pytest.mark.parametrize("split", ["original", "copy"])
@@ -494,7 +499,7 @@ def test_a_spreadsheet_read_split_counts_the_parts_whichever_file_was_split(spli
     if split == "original":
         accept_the_parts(first)
         before = scope_totals(engagement)
-        log_of_two_kinds(engagement, data, **whole)
+        accept_what_was_read(log_of_two_kinds(engagement, data, **whole))
     else:
         before = None
         accept_the_parts(log_of_two_kinds(engagement, data))
