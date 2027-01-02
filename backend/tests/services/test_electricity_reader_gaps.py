@@ -57,6 +57,14 @@ def laid_out(lines: list[list[tuple[str, float]]]) -> dict[str, Any]:
             "source_references": []}
 
 
+def held(text: str) -> bool:
+    """Every quantity waits for a person (``unit_ambiguous``)."""
+
+    found = [c["validation_flags"] for c in ElectricityExtractor().extract(text_bill(text), TARGETS, "EV").candidates
+             if c["field_name"] == "activity_quantity"]
+    return bool(found) and all("unit_ambiguous" in flags for flags in found)
+
+
 def mwh(text: str) -> list[float]:
     return [r["mwh"] for r in _read(text_bill(text))]
 
@@ -296,15 +304,17 @@ def test_spaced_thousands_in_a_time_of_use_table_with_a_total() -> None:
     "Total usage: 1,250 '000 kWh\n",
     "Total usage: 1,250 kWh ('000)\n",
     "Total usage (thousand kWh): 1,250\n",
-    "All usage in thousands of kWh\nMeter\tPeriod\tUsage (kWh)\nM-1\tJan\t1,250\n",
 ])
 def test_a_unit_in_thousands_is_times_one_thousand_once(text: str) -> None:
     assert mwh(HEAD + text) == [1250.0]  # 1,250 thousand kWh = 1,250,000 kWh = 1,250 MWh
 
 
-def test_thousands_said_twice_is_applied_once() -> None:
-    text = "All usage in thousands of kWh\nMeter\tUsage\tUnit\nM-1\t1,250\t'000 kWh\n"
-    assert mwh(HEAD + text) == [1250.0]
+@pytest.mark.parametrize("text", [
+    "All usage in thousands of kWh\nMeter\tUsage\tUnit\nM-1\t1,250\t'000 kWh\n",
+    "All usage in thousands of kWh\nMeter\tPeriod\tUsage (kWh)\nM-1\tJan\t1,250\n",
+])
+def test_thousands_said_in_a_note_or_twice_keeps_the_printed_figure_for_a_person(text: str) -> None:
+    assert mwh(HEAD + text) == [1.25] and held(HEAD + text)
 
 
 def test_mwh_is_not_scaled() -> None:
@@ -446,9 +456,10 @@ def test_a_kwh_note_does_not_scale_a_figure_in_mwh() -> None:
     assert mwh("Consumption in '000 kWh\nTotal usage: 1,250 MWh\n") == [1250.0]
 
 
-def test_a_note_still_scales_the_table_directly_under_it() -> None:
-    assert mwh("Consumption in '000 kWh\nMeter\tPeriod\tkWh Used\nM-1\tJan\t12\n") == [12.0]
-    assert mwh("Consumption in '000 kWh\n" + HEAD + "Meter\tPeriod\tkWh Used\nM-1\tJan\t12\n") == [12.0]
+def test_a_note_over_a_table_is_never_silent() -> None:
+    for text in ("Consumption in '000 kWh\nMeter\tPeriod\tkWh Used\nM-1\tJan\t12\n",
+                 "Consumption in '000 kWh\n" + HEAD + "Meter\tPeriod\tkWh Used\nM-1\tJan\t12\n"):
+        assert mwh(text) == [0.012] and held(text)
 
 
 # 4. a charge line of another period is not read with this bill's period
@@ -565,7 +576,8 @@ def test_an_address_after_the_last_usage_line_holds_the_bill() -> None:
 def test_a_kwh_figure_times_1000_is_scaled() -> None:
     assert full(HEAD + "Total usage: 1,250 kWh x 1000\n") == [(1250.0, None, None, *JAN)]
     assert full(HEAD + "Meter\tPeriod\tkWh x 1000\nM-1\tJan\t12\n") == [(12.0, None, None, *JAN)]
-    assert mwh("Usage figures are kWh x 1000\nMeter\tPeriod\tkWh Used\nM-1\tJan\t12\n") == [12.0]
+    note = "Usage figures are kWh x 1000\nMeter\tPeriod\tkWh Used\nM-1\tJan\t12\n"
+    assert mwh(note) == [0.012] and held(note)
 
 
 # --- round 2 (re-review of 492bf8df) -----------------------------------------------------------------------------
@@ -850,7 +862,8 @@ def test_peak_parts_are_still_several_records() -> None:
 
 # M1: a priced "x 1000" next to a quantity is not read
 def test_a_quantity_followed_by_x_1000_and_a_price_is_held() -> None:
-    assert mwh(H + "Total usage: 12 kWh x 1000 at $0.11\n") == []
+    priced = H + "Total usage: 12 kWh x 1000 at $0.11\n"
+    assert mwh(priced) == [0.012] and held(priced)
     assert mwh(H + "Total usage: 12 kWh x 1000\n") == [12.0]
 
 

@@ -99,10 +99,6 @@ _LEGAL_SUFFIX = re.compile(r"\b(?:inc|incorporated|llc|ltd|limited|corp|corporat
 _EQUIPMENT = re.compile(
     r"\b(?:boilers?|furnaces?|heaters?|generators?|gens?|kilns?|ovens?|dryers?|burners?|chillers?|rtus?|tanks?|forklifts?|"
     r"trucks?|vans?|vehicles?|pumps?|lines?|meters?|units?|loops?|stoves?|fryers?|retorts?|equipment|compressors?)\b", re.I)
-_SCALE = re.compile(
-    r"(?P<mil>\bmillions?\b|[x×]\s?1[, .]?000[, .]?000\b|\(\s*000[, ]?000s?\s*\))"
-    r"|(?P<th>['’`]\s?000s?\b|\bthousands?\b|[x×]\s?1[, .]?000\b|\(\s*000s?\s*\)|\b000s\b)",
-    re.I)
 _UNIT_PAREN = re.compile(r"\s*[(\[][^()\[\]]{1,24}[)\]]\s*")
 _NUMBER_CELL = re.compile(r"^\(?[-+]?\s*[$€£]?\s*\d[\d.,'  ]*\)?$")
 _NUMBER_WITH_UNIT = re.compile(r"^(\(?[-+]?\s*\d[\d.,'  ]*\)?)\s*([A-Za-z][A-Za-z0-9 /.³]{0,14})$")
@@ -260,15 +256,6 @@ def _unit_of(text: str) -> str | None:
     return fuel_units.canonical_unit(text) or fuel_units.find_unit(text)
 
 
-def _scale_of(text: str) -> float:
-    """The multiplier a header states for its figures: thousands ("'000 kWh", "(000s)", "x1000") or millions. 1 when none."""
-
-    match = _SCALE.search(text)
-    if match is None:
-        return 1.0
-    return 1_000_000.0 if match.group("mil") else 1_000.0
-
-
 def _without_unit(text: str) -> str:
     return _norm(_UNIT_PAREN.sub(" ", text))
 
@@ -285,7 +272,6 @@ class _Column:
     role: str = "other"  # period | start | end | facility | unit | stream | value | measure | skip | other
     total: bool = False
     unit_upper: bool = False  # its unit is in a header row above its own name (a super header over several columns)
-    scale: float = 1.0  # the multiplier its header states, 1000 for thousands
     unit_stated: bool = False  # its unit is a line of the sheet, not part of the column's own header
     levels: list[str] = field(default_factory=list)  # the text it shows on each header row (a merged group cell carried over it)
 
@@ -423,7 +409,6 @@ def _build_columns(table: _Table) -> None:
                 columns[k].levels[level] = last_group
                 columns[k].header = _norm(f"{columns[k].header} {last_group}")
     for column in columns.values():
-        column.scale = _scale_of(column.header)
         column.unit = _unit_of(column.label)
         if column.unit is None:  # the unit is in a header row above the column's own name, or in its group: a "super header"
             column.unit = _unit_of(column.header)
@@ -832,10 +817,7 @@ def _mark_totals_and_apply(table: _Table, measures: list[_Column], value_col: _C
                 if row_period is None:
                     continue  # "Q1" with no year printed anywhere: the year is not guessed
             context = f"{column.header or column.label} | {row.text}"
-            raw_quantity = numeric[1]
-            if column.scale != 1.0:  # "'000 kWh": the figure is in thousands (once, whatever the unit comes from)
-                raw_quantity = f"{numeric[0] * column.scale:.10g}"
-            quantity = _located(cell, row, raw_quantity, CONF_TABLE, context)
+            quantity = _located(cell, row, numeric[1], CONF_TABLE, context)
             unit_located = _located(unit_cell, row if unit_cell is not None and unit_col is not None else None,
                                     unit_cell.text if unit_cell is not None else unit, CONF_TABLE, context)
             record = UsageRecord(quantity=quantity, unit_raw=unit, unit_located=unit_located, hint=None,

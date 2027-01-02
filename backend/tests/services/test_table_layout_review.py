@@ -4,10 +4,13 @@ dates, titles that are not sites, equipment columns, a company column equal to t
 from __future__ import annotations
 
 import unicodedata
+from typing import Any
 
 from backend.app.services import table_layout as tl
+from backend.app.services.electricity_extractor import ElectricityExtractor
 from backend.app.services.pipeline_orchestration_service import _GHG_SUMMARY_WORDS
-from backend.app.services.stationary_combustion_extractor import Cell, Row, parse_number
+from backend.app.services.scale_marks import reading_rows
+from backend.app.services.stationary_combustion_extractor import Cell, Row, apply_scales, parse_number
 
 
 def _rows(grid: list[list[str | None]], sheet: str | None = None) -> list[Row]:
@@ -44,10 +47,19 @@ def test_a_quarterly_bill_beside_monthly_ones_is_kept_and_flagged() -> None:
     assert len(got) == 8 and sum(1 for r in got if r.double_count) == 2
 
 
+def _scaled(rows: list[Any]) -> list[Any]:
+    """The records of a table as a reader takes them: read without the marks, then each figure settled."""
+
+    reader = ElectricityExtractor()
+    got = tl.layout_records(reading_rows(rows, reader._assign_columns))
+    apply_scales(got, reader._unit_in)
+    return got
+
+
 def test_the_scale_of_a_quantity_column_applies_with_a_unit_column_once() -> None:
     rows = _rows([["Facility", "Month", "Energy", "Quantity ('000)", "Unit"],
                   ["Fresno DC", "2025-01", "Electricity", "41", "kWh"], ["Fresno DC", "2025-02", "Electricity", "42", "kWh"]])
-    got = tl.layout_records(rows)
+    got = _scaled(rows)
     assert [(parse_number(r.quantity.raw)[0], r.unit_raw) for r in got if parse_number(r.quantity.raw)] == [
         (41000.0, "kWh"), (42000.0, "kWh")]
 
@@ -71,7 +83,7 @@ def test_year_headers_are_never_places_and_each_column_keeps_its_year() -> None:
 
 def test_scaled_units_apply_their_multiplier() -> None:
     for header in ("Usage ('000 kWh)", "Usage (kWh, thousands)", "Usage (kWh x1000)", "Usage (MWh in thousands)"):
-        got = tl.layout_records(_rows([["North Plant - electricity"], ["Month", header], ["2025-01", "101"], ["2025-02", "102"]]))
+        got = _scaled(_rows([["North Plant - electricity"], ["Month", header], ["2025-01", "101"], ["2025-02", "102"]]))
         values = [parse_number(r.quantity.raw) for r in got]
         assert [v[0] for v in values if v] == [101000.0, 102000.0], header
 

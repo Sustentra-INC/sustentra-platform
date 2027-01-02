@@ -1187,7 +1187,7 @@ class PipelineOrchestrationService:
         texts = [str(b.get("text") or "") for b in parser_output.get("text_blocks") or [] if isinstance(b, dict)]
         folded = unicodedata.normalize("NFKC", "\n".join(texts))  # "CO₂e" with a subscript 2 reads as "CO2e"
         reader = StationaryCombustionExtractor()
-        rows = reader._rows(parser_output)
+        rows = reader._reading_rows(parser_output)
         # only a heading says what a document is: a header row or a title line (no figures in it), never a note or a footer
         headings = unicodedata.normalize("NFKC", "\n".join(
             row.text for row in rows if not any(_digit_cell(c.text) for c in row.cells) and _is_heading(row.text)))
@@ -1673,7 +1673,7 @@ class PipelineOrchestrationService:
             if parser_output.get("status") not in ("parsed", "partial"):
                 return None
             reader = StationaryCombustionExtractor()
-            rows = reader._rows(parser_output)
+            rows = reader._reading_rows(parser_output)
             if not rows or self._reads_as_ghg_summary(rows, parser_output):
                 return None
 

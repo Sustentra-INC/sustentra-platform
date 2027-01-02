@@ -1147,7 +1147,7 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
     def confirms(self, parser_output: dict) -> bool:
         """Content check: a mobile fuel, a quantity in a fuel unit, and a vehicle/fleet cue."""
 
-        rows = self._rows(parser_output)
+        rows = self._reading_rows(parser_output)
         if not any(MOBILE_CUES.search(cell.text) for row in rows for cell in row.cells):
             return False
         return super().confirms(parser_output)
@@ -1338,7 +1338,7 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
         """Two or more fuel lines that each carry a card, or a vehicle (not a tank's name) under a column that names
         vehicles, or that sit under an odometer, driver or plate column."""
 
-        rows = self._rows(parser_output)
+        rows = self._reading_rows(parser_output)
         records = self._usage_records(rows)
         if len(records) < 2:
             return self._vehicle_table_in_text(rows)
@@ -1357,7 +1357,7 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
     def has_retail_fills(self, parser_output: dict) -> bool:
         """Dated fills at two or more named places (merchant or location columns)."""
 
-        rows = self._rows(parser_output)
+        rows = self._reading_rows(parser_output)
         records = self._usage_records(rows)
         sites = {_norm(located.raw) for r in records for key in ("merchant", "location")
                  if (located := r.extra.get(key)) is not None and r.start is not None}

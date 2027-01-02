@@ -38,7 +38,7 @@ from backend.app.domain import fuel_units
 from backend.app.services.printed_total import rounding
 from backend.app.services.facility_identifiers import clean_account, same_number
 from backend.app.services import bill_alternate as alternate_bill
-from backend.app.services import bill_notes, printed_values
+from backend.app.services import bill_notes, printed_values, scale_marks
 from backend.app.services.extraction_target_service import DISPLAY_ONLY_FIELDS
 from backend.app.services.document_parts import WORKBOOK_REASON, read_in_part
 from backend.app.services.reviewed_evidence import ADDED_ROW
@@ -847,6 +847,7 @@ class Row:
     sheet_row: int | None = None  # its row number on that sheet (a blank row is a gap between two numbers)
     hidden: bool = False  # a spreadsheet row the sheet hides (or a filter hides): the client did not see it
     delimiter: str | None = None  # a CSV/TSV row: the file's field separator when it is not a comma
+    scales: tuple[scale_marks.Scales, int] | None = None  # the "'000" marks of its document, and its line there
 
     @property
     def text(self) -> str:
@@ -903,6 +904,7 @@ class UsageRecord:
     layout_wide: bool = False  # read by table_layout from a table with several quantity columns, or a pivot or long format
     net_generation: bool = False  # read from a "Net usage" line only: energy net of on-site generation, flagged
     quantity_cell: bool = False  # its quantity was read from a cell known to hold a quantity: a space-grouped "1 250" is one number
+    scaled: bool = False  # the marks that say thousands or millions were settled for it (``apply_scales``)
     may_be_summary: bool = False  # it adds up the rows above and has no date or meter of its own: kept, flagged
     sign_ambiguous: bool = False  # a hyphen glued to the number was taken for a separator, not a minus sign: flagged for review
     # A dated table row whose quantity is blank or unreadable: its quantity stays empty. Such rows are not in the
@@ -1439,72 +1441,6 @@ _NEVER_ITEM_WEIGHT = re.compile(r"\b(?:gross|tare|empty|full|size|capacity|shipp
 _MATERIAL_COKE_RE = re.compile(
     r"\bcalcined (?:pet(?:roleum)?[ -]?)?coke\b|\bcoke\b[ ,(\-]{1,4}calcined\b|\b(?:grade|type|form) ?:? ?calcined\b"
     r"|\banodes?\b|\belectrodes?\b")
-# a figure stated in thousands of its unit ("thousand therms", "'000 kg", "therms (000)", "k gal", "in thousands").
-# "Thousand cubic feet" and the M of Mcf or MMBtu are the unit's own and match none of these.
-_K_UNIT = (r"(therms?|thm|ccf|mcf|mscf|mmbtu|dth|dekatherms?|(?:us )?gall?ons?|gals?|lit(?:er|re)s?|lbs?|pounds?|kgs?"
-           r"|kwh|mwh|cubic met(?:er|re)s?|cubic f(?:ee|oo)t|m3|scf|btus?)\b")
-_K_MARK = r"(?:['\u2019`]\s?000(?:['\u2019]?s)?|(?<![\d.,])000['\u2019]?s)"
-_THOUSANDS_OF_RES = tuple(re.compile(p, re.I) for p in (
-    rf"\bthousands?(?: of)? {_K_UNIT}",
-    rf"(?<![\d.,]){_K_MARK}\s*(?:of )?{_K_UNIT}",
-    rf"\b{_K_UNIT}\s*[(\[]\s*(?:in )?(?:thousands?|['\u2019`]?\s?000(?:['\u2019]?s)?)\s*[)\]]",
-    rf"[(\[]\s*(?:thousands?|['\u2019`]?\s?000(?:['\u2019]?s)?)\s*[)\]]\s*{_K_UNIT}",
-    r"\bk[ -]?(therms?|gals?|gall?ons?|dth|ccf|lit(?:er|re)s?|kgs?)\b",
-    rf"\b{_K_UNIT},? in thousands\b",
-    rf"\b{_K_UNIT}\W{{0,3}}[x\u00d7]\s?1[, ]?000\b",
-    rf"[(\[,]\s*000\s+(?:of )?{_K_UNIT}",  # "(000 therms)"
-    rf"\b{_K_UNIT}\s*,\s*{_K_MARK}",  # "(therms, '000)"
-    rf"\b{_K_UNIT}\)?\s*[(\[]\s*(?:in )?(?:thousands?\b|{_K_MARK}\s*[)\]])"))
-# thousands with no unit named: of the column it heads, or of whatever a note is about
-_IN_THOUSANDS_RE = re.compile(
-    rf"\bin thousands\b|[(\[]\s*(?:thousands?|['\u2019`]?\s?000(?:['\u2019]?s)?)\s*[)\]]|(?<![\d.,]){_K_MARK}(?![\d.,])", re.I)
-_OF_MONEY_RE = re.compile(r"[$\u00a3\u20ac]|\b(?:costs?|amounts?|prices?|charges?|dollars?|usd|spend|payments?)\b", re.I)
-# a note that says outright that the usage of the document is in thousands of a unit
-_ALL_IN_THOUSANDS_RE = re.compile(
-    rf"\b(?:usage|quantit(?:y|ies)|volumes?|consumption)\b[^.;]{{0,30}}\bin thousands of {_K_UNIT}", re.I)
-# a heading that says its figures are in thousands, millions or hundreds of something
-_SCALED_RE = re.compile(
-    rf"\b(?:thousands|millions?|hundreds?)\b|\bthousand (?:of )?{_K_UNIT}|[(\[]\s*thousand|{_K_MARK}(?![\d.,])"
-    rf"|(?<![\d.,])(?<![\d.,] )000(?=\s*(?:[)\]]|{_K_UNIT}))|[x\u00d7]\s?1[, ]?000\b|\bk[ -]?(?:therms?|gals?|dth|ccf)\b", re.I)
-_OTHER_SCALE_RE = re.compile(r"\b(?:millions?|hundreds?)\b|000[, ]000", re.I)
-# units with a thousand (or more) of their own, which is never applied again, and the words that only restate it
-_MILLION_BTU = r"\bmillions?(?: of)? (?:btus?|british thermal units)\b"
-_OWN_SCALE = {
-    unit: re.compile(words, re.I) for unit, words in (
-        ("Mcf", r"(?:\bthousands?|(?<![\d.,])(?:1,?000|000s?)|['\u2019`]\s?000s?|\bk)(?: of)?[ -](?:standard )?"
-                r"(?:cubic f(?:ee|oo)t|cu\.? ?ft|cf)\b"),
-        ("MMcf", r"\bmillions?(?: of)? (?:standard )?(?:cubic f(?:ee|oo)t|cf)\b"),
-        ("MMBtu", _MILLION_BTU), ("Dth", _MILLION_BTU),
-        ("klb", r"\bthousands?(?: of)? (?:pounds|lbs?)\b"))}
-_RESTATED = {**_OWN_SCALE, "ccf": re.compile(r"(?:\bhundreds?(?: of)?|(?<![\d.,])100) (?:cubic f(?:ee|oo)t|cf)\b", re.I)}
-# a note about the thousands of something else ("Number of customers (000s)"), unless it names the figures too
-_OTHER_SUBJECT_RE = re.compile(
-    r"\b(?:customers?|population|residents?|households?|employees?|staff|square (?:feet|foot|met(?:er|re)s?)|sq\.? ?ft|floor area|"
-    r"output|production|produced|shares?)\b", re.I)
-_ABOUT_FIGURES_RE = re.compile(r"\b(?:figures?|values?|usage|quantit(?:y|ies)|volumes?|consumption|readings?)\b", re.I)
-
-
-def scale_said(texts: Sequence[str], unit: str, unit_of: Callable[[str], str | None]) -> str | None:
-    """What the words about one figure say of its scale: "times" (plainly thousands of ``unit``), "unclear" (some other
-    multiplier, or not plainly of this unit: the printed figure is kept and waits for a person) or None (nothing)."""
-
-    said: str | None = None
-    for text in texts:
-        if unit in _RESTATED:
-            text = _RESTATED[unit].sub(" ", text)
-        if not _SCALED_RE.search(text) or _OF_MONEY_RE.search(text):
-            continue
-        named = [unit_of(m.group(1)) for p in _THOUSANDS_OF_RES for m in p.finditer(text)]
-        if (unit not in _OWN_SCALE and not _OTHER_SCALE_RE.search(text)
-                and (unit in named or (not named and _IN_THOUSANDS_RE.search(text)))):
-            said = "times"
-        else:
-            return "unclear"
-    return said
-
-
-# "'000", "000s" or "(000 therms)" in a header: a multiplier, not a figure that makes the row a line of data
-_HEADER_MARK_RE = re.compile(rf"{_K_MARK}(?![\d.,])|(?<=[(\[,])\s*000(?=\s*(?:[)\]]|{_K_UNIT}))", re.I)
 _PURE_NUMBER_RE = re.compile(r"\(?[-+]?[$\u00a3\u20ac]?\s*\d[\d.,' ]*\)?")
 
 # flags with no words of their own on screen ("flagged by the reading"), which "Accept all" leaves for a person
@@ -1748,6 +1684,47 @@ def record_number(record: "UsageRecord") -> tuple[float, str] | None:
     marker on the record, so a space-grouped "186 420" is read back as one number, never as its first group."""
 
     return parse_number(record.quantity.raw, quantity=record.quantity_cell)
+
+
+def apply_scales(records: Sequence["UsageRecord"], unit_in: Callable[[str | None], str | None],
+                 unit: str | None = None) -> dict[str, float]:
+    """Settles, once for each record, whether its figure is stated in thousands or millions (``scale_marks.settle``): it is
+    multiplied, or kept as printed and held for a person (``unit_ambiguous``). A record whose unit is not known yet is
+    left for later, unless ``unit`` gives it. Returns each multiplied figure as printed."""
+
+    printed: dict[str, float] = {}
+    for record in records:
+        quantity, number = record.quantity, record_number(record)
+        if record.scaled or number is None or record.no_quantity or quantity.row is None or quantity.row.scales is None:
+            continue
+        scales, at = quantity.row.scales
+        located = [record.unit_located, record.super_unit]
+        named = next((u for u in map(unit_in, [
+            record.unit_raw, record.quantity_header, *(c.raw for c in located if c is not None),
+            quantity.label_cell.text if quantity.label_cell else None]) if u is not None), None) or unit or None
+        said: set[int | None] = set()
+        figures = [c for c in quantity.cells if re.search(r"\d", c.text)]
+        for cell in figures or [None]:
+            figure = re.search(r"\d[\d, ]*(?:\.\d+)?", quantity.raw if len(figures) < 2 or cell is None else cell.text)
+            own, loose = scales.of(
+                at, cell, [quantity.label_cell, *(c for one in located if one is not None for c in one.cells)],
+                record.quantity_header, re.sub(r"[, ]", "", figure.group(0)) if figure else None, named)
+            said.add(scale_marks.settle(own, loose, named))
+        if said == {1}:
+            record.scaled = named is not None
+            continue
+        if named is None and unit is None:
+            continue
+        record.scaled = True
+        factor = said.pop() if len(said) == 1 else None
+        if factor is None:
+            record.holds = (*record.holds, bill_notes.UNIT_AMBIGUOUS_FLAG)
+        else:
+            value = Decimal(repr(number[0])) * factor
+            raw = f"{value.normalize():f}"
+            printed[raw] = number[0]
+            record.quantity, record.quantity_cell = replace(quantity, raw=raw), True
+    return printed
 
 
 _PETCOKE = r"(?:pet(?:roleum)?[ -]?coke)"
@@ -2059,6 +2036,8 @@ class StationaryCombustionExtractor:
     # Whether a unit that cannot be the fuel's (therms on diesel, gallons on natural gas) is flagged / refused. Only the
     # combusted fuels of this extractor have that rule; electricity, thermal energy, mobile fuel and refrigerant do not.
     CHECKS_UNIT_FIT: bool = True
+    # Whether a figure in thousands is multiplied only after the reader has put its own figures together
+    SCALES_LAST: bool = False
     # Whether a data table is also read by its layout (table_layout.py). Refrigerant service records are not: their periods
     # and amounts (added, recovered, charge) are the refrigerant reader's own.
     USES_LAYOUT: bool = True
@@ -2097,7 +2076,7 @@ class StationaryCombustionExtractor:
         electricity is Scope 2)."""
 
         self._plain_lines = self.plain_lines_decide  # a figure read from a line of text alone moves no document off its type
-        rows = self._rows(parser_output)
+        rows = self._reading_rows(parser_output)
         token = _DAY_FIRST.set(self._dates_day_first(rows))
         try:
             if self._document_fuel(rows) is None and not self._is_fuelless_run_log(rows):
@@ -2166,12 +2145,12 @@ class StationaryCombustionExtractor:
     def reads_as_generator_log(self, parser_output: dict) -> bool:
         """True for a run log of stationary equipment (run hours and fuel per run), whether or not it names the fuel."""
 
-        return self._is_fuelless_run_log(self._rows(parser_output))
+        return self._is_fuelless_run_log(self._reading_rows(parser_output))
 
     def reads_as_fuelless_run_log(self, parser_output: dict) -> bool:
         """True when the document is a run log that names no fuel (so the reviewer must pick it)."""
 
-        rows = self._rows(parser_output)
+        rows = self._reading_rows(parser_output)
         return self._document_fuel(rows) is None and self._is_fuelless_run_log(rows)
 
     # ---------------------------------------------------------------------------------
@@ -2303,7 +2282,7 @@ class StationaryCombustionExtractor:
         if not document_id:
             raise ValueError("parser_output must include a non-empty 'document_id'.")
 
-        rows = self._rows(parser_output)
+        rows = self._reading_rows(parser_output)
         token = _DAY_FIRST.set(self._dates_day_first(rows))
         try:
             paired: list[tuple[Row, Cell, Cell, str]] = []
@@ -4816,7 +4795,7 @@ class StationaryCombustionExtractor:
         weighed = any(re.search(r"\btare\b", t) for t in texts)  # a weighbridge table: gross and tare are no usage
         # "Read on January 1, 2025" is a label that names a date, not a value: blank dates first.
         # "L/100 km" is a rate header, not a value
-        undated = [_PER_HUNDRED_RE.sub(" ", _blank_dates(_HEADER_MARK_RE.sub(" ", t))) for t in texts]
+        undated = [_PER_HUNDRED_RE.sub(" ", _blank_dates(scale_marks.without_zeros(t))) for t in texts]
         if any(re.search(r"\d{3}|\d,\d|\d\.\d|\d/\d", t) for t in undated):
             return None  # header rows carry labels, not values
         scores: list[tuple[int, int]] = []
@@ -6017,8 +5996,8 @@ class StationaryCombustionExtractor:
 
     def _finish_records(self, records: list[UsageRecord], rows: Sequence[Row]) -> list[UsageRecord]:
         records = self._without_dry_columns(self._without_gas_lines(records))
-        if self.CANONICAL_TYPE_ID in (CANONICAL_TYPE_ID, "CT-S1-MOBFUEL"):  # the electricity reader has its own scales
-            self._apply_thousands(records, rows)
+        if not self.SCALES_LAST:
+            self._apply_scales(records)
         for record in records:
             if record.quantity.row is not None and _OTHER_COKE_RE.search(_norm(record.quantity.row.text)):
                 # never read as petroleum coke: left with no fuel, which a person says
@@ -6027,87 +6006,17 @@ class StationaryCombustionExtractor:
         return self._without_days_and_usage(
             self._without_context_conflicts(self._without_purchased_thermal(self._without_quarter_subtotals(records)), rows), rows)
 
-    def _apply_thousands(self, records: list[UsageRecord], rows: Sequence[Row]) -> None:
-        """A figure stated in thousands of its unit. Said plainly by the heading of the column it was read from, its unit
-        cell or the words after it, it is multiplied by 1,000 (once). Said any other way, the printed figure is kept and
-        waits for a person, as it does where only a note says it; a note that says outright that the usage is in thousands
-        of that unit, in a file of one table, is applied too. Mcf's, MMBtu's and Dth's own thousand is never applied."""
+    def _unit_in(self, text: str | None) -> str | None:
+        return (self._canonical_unit(text) or self._find_unit(text)) if text else None
 
-        if not any(_SCALED_RE.search(r.text) or _IN_THOUSANDS_RE.search(r.text)
-                   or any(p.search(r.text) for p in _THOUSANDS_OF_RES) for r in rows):
-            return
+    def _apply_scales(self, records: Sequence[UsageRecord]) -> None:
+        self._printed_figures = {**self._printed_figures, **apply_scales(records, self._unit_in)}
 
-        def unit_of(text: str | None) -> str | None:
-            return (self._canonical_unit(text) or self._find_unit(text)) if text else None
+    def _reading_rows(self, parser_output: dict) -> list[Row]:
+        """The document's rows as the readers read them: without the marks that say "thousands" (``scale_marks``)."""
 
-        def is_labels(row: Row) -> bool:
-            filled = [c.text.strip() for c in row.cells if c.text.strip()]
-            return len(filled) > 1 and not any(_PURE_NUMBER_RE.fullmatch(_HEADER_MARK_RE.sub(" ", t)) for t in filled)
-
-        labels = {i for i, r in enumerate(rows) if is_labels(r)}
-        tables = sum(1 for i in labels if i + 1 < len(rows) and i + 1 not in labels and len(rows[i + 1].cells) > 1)
-        at_row = {r.index: i for i, r in enumerate(rows)}
-        notes = [r.text for r in rows if sum(bool(c.text.strip()) for c in r.cells) == 1]
-        notes = [t for t in notes if not _OTHER_SUBJECT_RE.search(t) or _ABOUT_FIGURES_RE.search(t)]
-        # the "000" of a "(000s therms)" heading is no quantity
-        records[:] = [r for r in records if r.quantity.raw.strip("()'\u2019s ") != "000"]
-        for record in records:
-            row, quantity = record.quantity.row, record.quantity
-            number = record_number(record)
-            if row is None or number is None:
-                continue
-            cell = quantity.cells[0] if quantity.cells else None
-            printed = cell.text if cell is not None else quantity.raw
-            own = [record.unit_raw or "", record.quantity_header or "",
-                   record.unit_located.raw if record.unit_located is not None else ""]
-            unplaced: list[str] = []  # the headings of a table, where the figure's own column is not known
-            label = quantity.label_cell
-            if label is not None and self._period_of_label(label.text.strip(), 2000) is False:
-                own.append(label.text)  # a labelled figure is no column's
-            elif above := [i for i in labels if i < at_row.get(row.index, 0) and rows[i].sheet == row.sheet]:
-                i = max(above)
-                head = rows[i]
-                column = None
-                if not self._shifted_row(row, head.cells):
-                    column = next((n for n, c in self._assign_columns(row, head.cells).items() if c is cell), None)
-                while i in labels:
-                    if column is None:
-                        unplaced += [c.text for c in rows[i].cells]
-                    elif (heading := self._assign_columns(rows[i], head.cells).get(column)) is not None:
-                        own.append(heading.text)
-                    i -= 1
-            unit = next((u for u in map(unit_of, own) if u is not None), None)
-            if unit is None:
-                continue  # no unit to multiply
-            after = row.text.split(printed, 1)[1].lstrip() if printed in row.text else ""
-            if (m := next(filter(None, (p.match(after) for p in _THOUSANDS_OF_RES)), None)) is not None:
-                own.append(m.group(0))
-            said = scale_said([t for t in own if t], unit, unit_of)
-            if said is None and not record.quantity_header and any(_SCALED_RE.search(t) for t in unplaced):
-                said = "unclear"
-            # the figure as printed, whatever an earlier read multiplied it by
-            first = parse_number(printed, quantity=True)
-            base = number[0]
-            if first is not None and any(abs(number[0] - k * first[0]) < 1e-6 * max(1.0, abs(number[0]))
-                                         for k in (1, 1_000, 1_000_000)):
-                base = first[0]
-            if said is None:
-                noted = scale_said(notes, unit, unit_of)
-                if noted is None:
-                    continue
-                record.holds = (*record.holds, bill_notes.UNIT_AMBIGUOUS_FLAG)
-                if not (noted == "times" and tables <= 1 and any(
-                        unit_of(m.group(1)) == unit for t in notes for m in _ALL_IN_THOUSANDS_RE.finditer(t))):
-                    continue
-                said = "times"
-            elif said == "unclear":
-                record.holds = (*record.holds, bill_notes.UNIT_AMBIGUOUS_FLAG)
-            value = base * 1000 if said == "times" else base
-            raw = f"{value:.10g}"
-            if value != base:
-                self._printed_figures = {**self._printed_figures, raw: base}
-            if abs(value - number[0]) > 1e-9:
-                record.quantity, record.quantity_cell = replace(quantity, raw=raw), True
+        return scale_marks.reading_rows(self._rows(parser_output), StationaryCombustionExtractor._assign_columns,
+                                        thermal=self._find_unit("klb") is not None)
 
     def _hold_material_coke(self, records: list[UsageRecord], rows: Sequence[Row]) -> None:
         """Calcined petroleum coke, or coke for anodes or electrodes, is a material: its record has no fuel and waits
@@ -7495,6 +7404,10 @@ class StationaryCombustionExtractor:
         if unit_loc is None and record.unit_raw:
             unit_loc = Located(record.unit_raw, record.quantity.cells, record.quantity.row,
                                record.quantity.confidence, context=record.quantity.context)
+        if not record.scaled:  # its unit is known only now, or it was read a way of its own
+            self._printed_figures = {**self._printed_figures,
+                                     **apply_scales([record], self._unit_in, self._unit_in(unit_text) or "")}
+            number = record_number(record) if number is not None else None
         normalized = None
         if record.unit_note and unit_text and not self._unit_fits_fuel(unit_text, detected[0] if detected else None):
             record.unit_note = "not_fit"  # a note's unit that cannot be this fuel's: no unit is taken
@@ -7906,6 +7819,9 @@ class StationaryCombustionExtractor:
             or (resolved or {}).get("text_snippet")
             or (located.row.text if located.row else located.raw)
         )
+        if located.row is not None and located.row.scales is not None:
+            scales, at = located.row.scales
+            snippet_text = scales.as_printed(at, snippet_text)
         reference = resolved or {
             "source_reference_id": f"inline::{document_id}::{cell.block_id if cell and cell.block_id else 'text'}",
             "document_id": document_id,

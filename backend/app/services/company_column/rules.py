@@ -32,7 +32,7 @@ from dataclasses import dataclass, field, replace
 from functools import lru_cache
 
 from backend.app.domain import fuel_units
-from backend.app.services.company_column import about, periods
+from backend.app.services.company_column import about, periods, scaled
 from backend.app.services.company_column.about import norm
 from backend.app.services.company_column.grid import (
     Cell, Grid, number_of, parse_a1, says_higher_basis, says_lower_basis,
@@ -2017,7 +2017,6 @@ _NEVER_USE = re.compile(r"\b(?:cost|price|paid|spend|usd|amount due|charges?|fac
 _NEVER_EVEN_WITH_A_UNIT = re.compile(r"\b(?:cost|price|paid|amount(?! used)|factor|hhv|heat content|capacity|size)\b|[$]|"
                                      r"\bper (?:gal|therm|unit)|\bmultipl")
 _GALLONS = re.compile(r"\bgal(?:lon)?s?\b")
-_SCALED = re.compile(r"\b(?:thousand|million)\b|000s?\b")
 _WRITTEN = re.compile(r"^\s*[~\u2248]?\s*(\d[\d,]*(?:\.\d+)?)\s*(?:\(?est(?:\.|imated)?\)?|[a-z]{1,10}\.?)?\s*$", re.I)
 _CO2E_NAMES = frozenset({"co2e", "sum_co2e", "co2e_total", "co2e_plain"})
 # a CO2e figure's unit as it is written, and how many tonnes one of it is
@@ -2172,7 +2171,7 @@ def _amounts(reader: _Reader, line: LineRef, client: str, facility: str | None) 
                             kind is None and _NEVER_USE.search(norm(head)) and not _GALLONS.search(norm(head)))):
                         continue
                     measure = "converted" if kind is not None and kind.name == "converted" else "activity"
-                if any(_SCALED.search(norm(t)) for t in (head, written_unit, *titles)):
+                if any(scaled.marks(t) for t in (*head.split(" | "), written_unit, *titles)):
                     unit = None  # "thousand gal": not read
                 if namesake:
                     namesakes.append(len(out))

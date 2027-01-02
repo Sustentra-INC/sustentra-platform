@@ -29,7 +29,7 @@ from datetime import date, timedelta
 from typing import Any
 
 from backend.app.domain import fuel_units
-from backend.app.services import bill_notes
+from backend.app.services import scale_marks
 from backend.app.services.stationary_combustion_extractor import (
     _GREETING,
     _MAIL_HEADER,
@@ -65,7 +65,7 @@ from backend.app.services.stationary_combustion_extractor import (
     parse_dates,
     parse_number,
     record_number,
-    scale_said,
+    apply_scales,
 )
 
 CANONICAL_TYPE_ID = "CT-S2-ELEC"
@@ -97,22 +97,16 @@ QUANTITY_LABELS: tuple[tuple[str, ...], ...] = (
 # 41,200 kWh", "Net consumption (kWh): 9,100". The label is a usage word, optionally led by total / net / billed and
 # followed by a "this ... period" phrase; anything else in the label (last year, average, peak, demand, a month)
 # is not this bill's usage, and the value must carry its own kWh or MWh unit.
-# "thousand", "thousands", "'000", "'000s", "(000)", "(000s)", "000s": a unit given in thousands.
-_K = r"(?:thousands?|['\u2019]000s?|\(000s?\)|000s)"
-_X1000 = r"[x\u00d7*]\s*1,?000(?![\d,.])"  # "kWh x 1000": a figure to be multiplied by 1,000
-_K_AFTER = rf"(?:\(\s*(?:thousands?|['\u2019]?000s?|{_X1000})\s*\)|{_K}|{_X1000})"  # after the unit: "kWh ('000)", "kWh (000)", "kWh thousands"
 _SPACES = "\u00a0\u2007\u2009\u202f "  # a space, no-break space, figure space, thin space, narrow no-break space
 _USAGE_LABEL = (
     r"(?:(?:total|net|billed|metered|current)\s+)?(?:(?:electric(?:ity)?|energy)\s+)?"
     r"(?:usage|use|used|consumption|consumed)"
     r"(?:\s+(?:this|for\s+the|for\s+this|during\s+the|during\s+this|in\s+the|in\s+this)\s+"
     r"(?:(?:billing|service|statement|usage|read|reading)\s+)?(?:period|cycle))?"
-    rf"(?:\s*\(\s*(?:{_K}\s*)?(?:kwh|mwh)(?:\s*{_K_AFTER})?\s*\))?")
-# A figure with its unit. A thousands-spaced figure ("186 420 kWh") is one number; a unit given in thousands
-# ("'000 kWh", "thousand kWh", "kWh ('000)") sits around kWh and is read by ``_thousands_marker``.
+    r"(?:\s*\(\s*(?:kwh|mwh)\s*\))?")
+# A figure with its unit. A thousands-spaced figure ("186 420 kWh") is one number.
 _USAGE_VALUE = (rf"(?P<num>\d{{1,3}}(?:,\d{{3}})+(?:\.\d+)?|[1-9]\d{{0,2}}(?:[{_SPACES}]\d{{3}})+(?:\.\d+)?"
-                rf"|\d+(?:\.\d+)?)\s*(?P<scale>{_K}\s*)?(?P<unit>kwh|mwh)"
-                rf"(?:\s*{_K_AFTER})?(?![a-z0-9])")
+                rf"|\d+(?:\.\d+)?)\s*(?P<unit>kwh|mwh)(?![a-z0-9])")
 _TOTAL_USAGE_LINE = re.compile(rf"^{_USAGE_LABEL}\s*[:=]\s*{_USAGE_VALUE}", re.IGNORECASE)
 _TOTAL_USAGE_LABEL_ONLY = re.compile(rf"^{_USAGE_LABEL}\s*:?\s*$", re.IGNORECASE)
 _TOTAL_USAGE_VALUE_ONLY = re.compile(rf"^{_USAGE_VALUE}$", re.IGNORECASE)
@@ -488,54 +482,6 @@ def _join_spaced(figure: str) -> str | None:
     return None if joined is _AMBIGUOUS else str(joined)
 
 
-# A unit given in thousands: "'000 kWh", "thousand kWh", "kWh ('000)", "kWh (000s)", "kWh in thousands".
-_THOUSANDS_UNIT = re.compile(
-    r"(?<![\d,.])(?:thousands?|['’]000s?|\(000s?\)|000s)\s*(?:of\s+)?(?:kwh|mwh|kilowatt)"
-    r"|(?:kwh|mwh)\s*(?:\(\s*(?:thousands?|['’]?000['’]?s?)\s*\)|thousands?\b|['’]000s?|000s\b"
-    r"|\(?\s*in\s+thousands?\b|,\s*(?:['’]000s?|000s\b|(?:in\s+)?thousands?\b))"
-    r"|[(\[]\s*000\s+(?:of\s+)?(?:kwh|mwh)")
-# "kWh x 1000" / "kWh (x1,000)": said right after the unit, and only where nothing prices the figure.
-_X1000_UNIT = re.compile(r"(?:kwh|mwh)\s*\(?\s*" + _X1000)
-_X1000_AFTER_FIGURE = re.compile(r"\d\s*(?:kwh|mwh)\s*\(?\s*" + _X1000)
-_PRICING = re.compile(r"[$\u00a2\u20ac\u00a3]|/\s*(?:kwh|mwh)|\b(?:price|prices|pricing|rate|rates|per|tariff|charge|charges|cost|costs|amount|"
-                      r"blocks?|multiplier|constant)\b")
-# A line of the sheet that says its energy figures are in thousands ("All usage in thousands of kWh").
-_THOUSANDS_NOTE = re.compile(r"\b(?:in|of|x|\()\s*(?:thousands?|['’]000s?|000s|000\))|(?<![\w.,])" + _X1000)
-_MONEY_WORDS = re.compile(r"[$€£]|\b(?:usd|eur|gbp|dollars?|costs?|amounts?|charges?|currency|revenue|prices?|pricing|"
-                          r"rates?|per|tariffs?)\b")
-_ENERGY_WORDS = re.compile(r"\b(?:kwh|mwh|kilowatt|usage|consumption|energy|quantit(?:y|ies))\b")
-_NOTE_UNITS = re.compile(r"\b(kvarh|kvah|kwh|mwh|gwh|kilowatt[- ]hours?)\b")
-_READING_WORDS = re.compile(r"\b(?:reading|readings|read|previous|prior|opening|closing|begin|beginning|start)\b")
-THOUSANDS_KEY = "thousands"  # UsageRecord.extra: where the record's unit says it is in thousands
-
-
-_THOUSANDS_MARK = re.compile(
-    r"(?<=[(\[,])\s*000(?=\s+(?:kwh|mwh)|\s*[)\]])|(?<![\d,.])(?:\(\s*(?:(?:in\s+)?thousands?|['’]?000s?)\s*\)|(?:thousands?(?:\s+of)?|['’]000s?|000s)(?![a-z0-9])|" + _X1000 + r")",
-    re.IGNORECASE)
-
-
-def _without_thousands(text: str | None) -> str | None:
-    """``text`` without a thousands marker ("'000 kWh" gives "kWh"); other text is unchanged."""
-
-    if not text or not re.search(r"kwh|mwh", text, re.IGNORECASE):
-        return text
-    return " ".join(_THOUSANDS_MARK.sub(" ", text).split())
-
-
-def _says_thousands(text: str | None) -> bool:
-    low = _norm(text or "")
-    if not low:
-        return False
-    return (_THOUSANDS_UNIT.search(low) is not None
-            or (_X1000_UNIT.search(low) is not None and _PRICING.search(low) is None))
-
-
-def _is_thousands_note(text: str) -> bool:
-    low = _norm(text)
-    return (_THOUSANDS_NOTE.search(low) is not None and _ENERGY_WORDS.search(low) is not None
-            and _MONEY_WORDS.search(low) is None)
-
-
 def detect_electricity(text: str) -> tuple[str, str] | None:
     """(energy_type, matched cue) when ``text`` names electricity, else None."""
 
@@ -797,9 +743,8 @@ class ElectricityExtractor(StationaryCombustionExtractor):
 
         if self.CANONICAL_TYPE_ID != CANONICAL_TYPE_ID or any(self._site_block_heading(r) for r in rows if not r.hidden):
             return []  # "Site: name | address" blocks have their own rules
-        if any(_says_thousands(c.text) or _is_thousands_note(c.text) or _SPACED_FIGURE.search(c.text)
-               or _PLAIN_RUN_RE.fullmatch(c.text.strip()) or _X1000_AFTER_FIGURE.search(_norm(c.text))
-               for r in rows for c in r.cells):
+        if scale_marks.speaks(rows) or any(
+                _SPACED_FIGURE.search(c.text) or _PLAIN_RUN_RE.fullmatch(c.text.strip()) for r in rows for c in r.cells):
             return []  # figures written another way: the usual read knows the scales and the holds
         if any("unmetered" in _norm(r.text) for r in rows):
             return []  # usage no meter line holds
@@ -1502,7 +1447,7 @@ class ElectricityExtractor(StationaryCombustionExtractor):
                 return None
         units = {self._record_unit(r, None) for r in flat}
         figures = [parse_number(r.quantity.raw) for r in flat]
-        if len(units) != 1 or None in units or None in figures or len({THOUSANDS_KEY in r.extra for r in flat}) != 1:
+        if len(units) != 1 or None in units or None in figures:
             return None
         total = sum(n[0] for n in figures if n is not None)
         raw = f"{total:.6f}".rstrip("0").rstrip(".")
@@ -1510,7 +1455,8 @@ class ElectricityExtractor(StationaryCombustionExtractor):
         quantity = Located(raw, [c for r in flat for c in r.quantity.cells], first.quantity.row,
                            first.quantity.confidence, context=first.quantity.context)
         hints = {_norm(r.hint) for r in flat if r.hint}
-        return replace(first, quantity=quantity, summed_tou=True, hint=first.hint if len(hints) == 1 else None,
+        return replace(first, quantity=quantity, summed_tou=True, scaled=all(r.scaled for r in flat),
+                       holds=tuple(dict.fromkeys(h for r in flat for h in r.holds)), hint=first.hint if len(hints) == 1 else None,
                        hint_kind=first.hint_kind if len(hints) == 1 else None)
 
     def _without_total_rows(self, records: list[UsageRecord]) -> list[UsageRecord]:
@@ -1672,17 +1618,6 @@ class ElectricityExtractor(StationaryCombustionExtractor):
                     address = (row, cell, stripped)
         return (address[0], address[1], address[2], meter) if address is not None else None
 
-    def _canonical_unit(self, text: str | None) -> str | None:
-        """"'000 kWh", "thousand kWh" and "kWh ('000)" are kWh; that the figure is in thousands is read apart
-        (``_mark_thousands``)."""
-
-        return super()._canonical_unit(_without_thousands(text))
-
-    def _usage_header(self, row: Row, two_columns: bool = False, csv_two_columns: bool = False) -> dict[str, int] | None:
-        # "'000 kWh" is a unit, not a figure: a header row is judged without it (a run of zeros reads as a value)
-        plain = replace(row, cells=[replace(c, text=_without_thousands(c.text) or c.text) for c in row.cells])
-        return super()._usage_header(plain, two_columns, csv_two_columns)
-
     def _record_unit(self, record: UsageRecord, unit_hint: Located | None) -> str | None:
         unit_text = record.unit_raw or (unit_hint.raw if unit_hint else None)
         if not unit_text:
@@ -1692,7 +1627,7 @@ class ElectricityExtractor(StationaryCombustionExtractor):
     def confirms(self, parser_output: dict) -> bool:
         """Content check: the document names electricity and states a kWh/MWh quantity."""
 
-        rows = self._rows(parser_output)
+        rows = self._reading_rows(parser_output)
         if not any(detect_electricity(cell.text) for row in rows for cell in row.cells):
             return False
         unit_hint = self._document_unit(rows)
@@ -1826,12 +1761,8 @@ class ElectricityExtractor(StationaryCombustionExtractor):
         if plain:
             self._hold_note = self.PLAIN_RUN
             records = [r for r in records if r not in plain]
-        clear = [r for r in records if not self._priced_x1000(r)]
-        if len(clear) < len(records):
-            self._hold_note = "a quantity followed by x 1000 beside a price: whether it is in thousands is not clear"
-        records = clear
-        for record in records:
-            self._mark_thousands(record, rows)
+        # only now: a figure printed "186 420" is one number first
+        apply_scales(records, self._unit_in, self._record_unit_of_hint(unit_hint))
         records, notes = self._collapse_time_of_use(records, rows, unit_hint)
         return self._bill_total_of_meters(records, rows), notes
 
@@ -1862,108 +1793,8 @@ class ElectricityExtractor(StationaryCombustionExtractor):
             out.append(record)
         return out
 
-    def _mark_thousands(self, record: UsageRecord, rows: Sequence[Row]) -> None:
-        """Say on the record (``extra``) where its unit is given in thousands ("'000 kWh", "thousand kWh", "kWh ('000)"):
-        in its own unit cell or header, in its label, or in a note of the sheet above it ("All usage in thousands of
-        kWh"). One mark however many places say it: the figure is multiplied by 1,000 once."""
-
-        cells = record.quantity.cells
-        sources: list[tuple[str | None, Cell | None]] = [
-            (record.unit_raw, record.unit_located.cells[0] if record.unit_located and record.unit_located.cells else None),
-            (record.quantity_header, cells[0] if cells else None),
-            (record.quantity.label_cell.text if record.quantity.label_cell else None, record.quantity.label_cell),
-            *((c.text, c) for c in cells),
-        ]
-        hit = next(((text, cell) for text, cell in sources if _says_thousands(text)), None)
-        row = record.quantity.row
-        if hit is None and row is not None and row.index < len(rows) and rows[row.index] is row:
-            note = self._thousands_note_above(record, rows, row)
-            if note is not None:
-                hit = (note.text, note)
-        if hit is None:
-            # the column's heading says a scale no rule above reads: "(000s)" beside a unit column, "million kWh"
-            own = [record.unit_raw, record.quantity_header,
-                   record.quantity.label_cell.text if record.quantity.label_cell else None]
-            unit = self._record_unit(record, None)
-            texts = [_norm(t) for t in own if t and not _PRICING.search(_norm(t))]  # "blocks of kWh x 1000": a price
-            said = scale_said(texts, unit, self._canonical_unit_or_find) if unit else None
-            if said == "times":
-                hit = (record.quantity_header or record.unit_raw, cells[0] if cells else None)
-            elif said == "unclear":
-                record.holds = (*record.holds, bill_notes.UNIT_AMBIGUOUS_FLAG)
-        # a table read that had already multiplied the figure: back to the printed one, which is multiplied once below
-        printed = parse_number(cells[0].text, quantity=True) if cells else None
-        number = record_number(record)
-        if printed is not None and number is not None and any(
-                abs(number[0] - k * printed[0]) < 1e-6 * max(1.0, abs(number[0])) for k in (1_000, 1_000_000)):
-            record.quantity, record.quantity_cell = replace(record.quantity, raw=f"{printed[0]:.10g}"), True
-        if hit is not None and row is not None:
-            where = hit[1] or record.quantity.label_cell or (cells[0] if cells else None)
-            if where is not None:
-                record.extra[THOUSANDS_KEY] = Located(" ".join((hit[0] or "").split()), [where], row,
-                                                      record.quantity.confidence)
-
-    def _canonical_unit_or_find(self, text: str | None) -> str | None:
-        return (self._canonical_unit(text) or self._find_unit(text)) if text else None
-
-    @staticmethod
-    def _priced_x1000(record: UsageRecord) -> bool:
-        """A figure and its unit followed by "x 1000" in a line that also prices it ("12 kWh x 1000 at $0.11"): the
-        "x 1000" may be the figure's scale or the price's, so the line is not read."""
-
-        texts = [c.text for c in record.quantity.cells]
-        if record.quantity.label_cell is not None:
-            texts.append(record.quantity.label_cell.text)
-        return any(_X1000_AFTER_FIGURE.search(_norm(t)) and _PRICING.search(_norm(t)) for t in texts)
-
-    def _thousands_note_above(self, record: UsageRecord, rows: Sequence[Row], row: Row) -> Cell | None:
-        """The note of the sheet that says the record's figures are in thousands, or None. A note speaks for the
-        table directly under it only: the scan goes up from the record's row, through the rows of its own table to its
-        header, and stops at any other table (a header or a row of figures) before it reaches a note. The unit the
-        note names has to be the record's own (a kWh note is never read for kVArh or MWh), and a note about meter
-        readings is never read for a usage column."""
-
-        unit = self._record_unit(record, None)
-        tabled = record.quantity_header is not None or _HEADER_SEPARATOR in (record.quantity.context or "")
-        if record.quantity_header is not None and _READING_WORDS.search(_norm(record.quantity_header)):
-            return None
-        own_header_passed = False
-        for above in range(row.index - 1, max(row.index - 13, -1), -1):
-            candidate = rows[above]
-            if candidate.page != row.page:
-                return None
-            if tabled and not own_header_passed:
-                own_header_passed = self._usage_header(candidate) is not None
-                continue  # the rows of its own table, its header among them, are not a note
-            note = next((c for c in candidate.cells if _is_thousands_note(c.text)), None)
-            if note is not None:
-                return note if self._note_fits(note.text, unit) else None
-            if self._usage_header(candidate) is not None or self._table_like(candidate):
-                return None  # another table sits between the note and this one
-        return None
-
-    @staticmethod
-    def _table_like(row: Row) -> bool:
-        """A header row (two or more cells with no digit) or a row of figures (a cell that is a bare number or a unit
-        figure): a line of some table, not a note or a title."""
-
-        if _ENERGY_FIGURE_RE.search(_norm(row.text)):
-            return True
-        if len(row.cells) < 2:
-            return False
-        if any(re.fullmatch(r"[\s(\-$]*\d[\d,. ]*\)?%?", c.text) for c in row.cells):
-            return True
-        return not any(re.search(r"\d", c.text) for c in row.cells)
-
-    @staticmethod
-    def _note_fits(note: str, unit: str | None) -> bool:
-        """A note names the unit its figures are in: that is the record's unit, or the note names none."""
-
-        low = _norm(note)
-        if re.search(r"\breadings?\b", low):
-            return False  # "Meter readings in thousands of kWh": the readings, not the usage between them
-        named = {("kwh" if u.startswith("kilowatt") else u) for u in _NOTE_UNITS.findall(low)}
-        return not named or (unit is not None and named == {unit.lower()})
+    def _record_unit_of_hint(self, unit_hint: Located | None) -> str | None:
+        return self._unit_in(unit_hint.raw) if unit_hint is not None else None
 
     def _part_energy(self, rows: Sequence[Row]) -> Located | None:
         return self._document_fuel(rows)
@@ -1975,14 +1806,11 @@ class ElectricityExtractor(StationaryCombustionExtractor):
 
     @staticmethod
     def _figure(record: UsageRecord) -> tuple[float, str] | None:
-        """The record's figure, times 1,000 when its unit is given in thousands (once)."""
+        """The record's figure."""
 
         if _join_spaced(record.quantity.raw) is None:
             return None  # "12 345 678" in one cell: not one figure (the shared read would take it), so none is read
-        number = record_number(record)
-        if number is not None and THOUSANDS_KEY in record.extra:
-            return number[0] * 1000, number[1]
-        return number
+        return record_number(record)
 
     def _collapse_time_of_use(self, records: list[UsageRecord], rows: Sequence[Row],
                               unit_hint: Located | None) -> tuple[list[UsageRecord], list[str]]:
@@ -2026,31 +1854,29 @@ class ElectricityExtractor(StationaryCombustionExtractor):
         if not under.cells or _TOTAL_RE.match(_norm(under.cells[0].text)) is None:
             return None
         wanted = sum(v for v in (self._mwh(r, unit_hint) for r in parts) if v is not None)
-        best: tuple[float, Any, Any] | None = None
+        best: tuple[float, UsageRecord] | None = None
         for cell in under.cells[1:]:
             number = parse_number(cell.text, quantity=True)
             if number is None:
                 continue
             probe = UsageRecord(quantity=Located(number[1], [cell], under, parts[-1].quantity.confidence),
                                 unit_raw=parts[-1].unit_raw, unit_located=parts[-1].unit_located, hint=None,
-                                quantity_cell=True,
-                                extra={k: v for k, v in parts[-1].extra.items() if k == THOUSANDS_KEY})
+                                quantity_cell=True)
+            apply_scales([probe], self._unit_in, self._record_unit_of_hint(unit_hint))
             value = self._mwh(probe, unit_hint)
             if value is not None and (best is None or abs(value - wanted) < best[0]):
-                best = (abs(value - wanted), cell, number)
+                best = (abs(value - wanted), probe)
         if best is None:
             return None
-        _, cell, number = best
+        total = best[1]
         header = (parts[-1].quantity.context or "").split(_HEADER_SEPARATOR, 1)[0]
-        quantity = Located(number[1], [cell], under, parts[-1].quantity.confidence,
-                           context=f"{header}{_HEADER_SEPARATOR}{under.text}")
+        quantity = replace(total.quantity, context=f"{header}{_HEADER_SEPARATOR}{under.text}")
         # The total belongs to the meter its parts were read under, so it keeps that id and what the id is (a meter or not).
         owner = next((r for r in parts if r.hint and not _COMPONENT_RE.search(_norm(r.hint))
                       and _TOTAL_RE.match(_norm(r.hint)) is None), None)
         return UsageRecord(quantity=quantity, unit_raw=parts[-1].unit_raw, unit_located=parts[-1].unit_located,
                            hint=owner.hint if owner else None, hint_kind=owner.hint_kind if owner else None,
-                           quantity_cell=True,
-                           extra={k: v for k, v in parts[-1].extra.items() if k == THOUSANDS_KEY})
+                           quantity_cell=True, holds=total.holds, scaled=total.scaled)
 
     def _statement_bundle(self, rows: list[Row], parser_output: dict, targets: Sequence[dict], evidence_id: str,
                           document_id: str, unit_hint: Located | None, doc_energy: Located,
@@ -2168,8 +1994,6 @@ class ElectricityExtractor(StationaryCombustionExtractor):
         located, number, _ = quantity
         if _PLAIN_RUN_RE.fullmatch(record.quantity.raw.strip()):
             number = None  # "12 345 678": three groups with plain spaces are not one figure on any path: held, not read
-        if number is not None and THOUSANDS_KEY in record.extra:
-            number = (number[0] * 1000, number[1])  # "'000 kWh": the printed figure is in thousands, once
         normalized = self._to_mwh(number, self._record_unit(record, values.get("unit_hint")))
         values["activity_quantity"] = (located, number, normalized)
         unit = values.get("activity_unit")

@@ -51,4 +51,4 @@ def test_a_cost_in_thousands_does_not_scale_the_usage(tmp_path: Path) -> None:
 
 def test_a_note_about_thousands_waits_for_a_person(tmp_path: Path) -> None:
     assert _read(tmp_path, "Usage (therms)", note="All figures in thousands") == [(125, True)]
-    assert _read(tmp_path, "Usage (therms)", note="All usage in thousands of therms") == [(125000, True)]
+    assert _read(tmp_path, "Usage (therms)", note="All usage in thousands of therms") == [(125, True)]

@@ -30,9 +30,12 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
+from decimal import Decimal
 from typing import Any
 
+from backend.app.domain import fuel_units
 from backend.app.domain.refrigerants import Mass, Refrigerant, find_refrigerant, is_mixture, mass_unit, parse_mass, read_refrigerant
+from backend.app.services import bill_notes, scale_marks
 from backend.app.services.stationary_combustion_extractor import (
     _ALL_LABELS as _BASE_LABELS,
 )
@@ -311,7 +314,7 @@ class RefrigerantServiceExtractor(StationaryCombustionExtractor):
     def confirms(self, parser_output: dict) -> bool:
         """Content check: the document names a refrigerant and an amount in lb, oz, kg or g."""
 
-        rows = self._rows(parser_output)
+        rows = self._reading_rows(parser_output)
         records, notes = self._records_and_notes(rows)
         return RECOVERED_ONLY_NOTE in notes or RECOVERY_BILLING_NOTE in notes or any(
             r.refrigerant is not None and (r.added or r.recovered) for r in records)
@@ -333,6 +336,8 @@ class RefrigerantServiceExtractor(StationaryCombustionExtractor):
                 "message": "A refrigerant log in a tab- or pipe-separated file is not read yet. Upload it as a CSV or Excel file.",
             })
         found, notes = self._records_and_notes(rows)
+        for service in found:
+            self._settle_scales(service)
         records = [r for r in found if r.refrigerant is not None or r.added or r.recovered]
         if not records and (RECOVERED_ONLY_NOTE in notes or RECOVERY_BILLING_NOTE in notes):
             return ExtractionOutcome(candidates=[], records=0, notes=notes)  # a disposal: recovery only
@@ -370,6 +375,29 @@ class RefrigerantServiceExtractor(StationaryCombustionExtractor):
                     candidate["source_reference"]["record_key"] = record_key
             candidates.extend(record_candidates)
         return ExtractionOutcome(candidates=candidates, records=len(records), notes=notes)
+
+    def _settle_scales(self, record: ServiceRecord) -> None:
+        """An amount stated in thousands or millions ("Lbs added (000s)") is multiplied once, or kept as printed and held
+        for a person: the one rule of every reader (``scale_marks``)."""
+
+        for name in ("added", "recovered", "capacity"):
+            hit = getattr(record, name)
+            if hit is None or hit[0].row is None or hit[0].row.scales is None or not hit[0].cells:
+                continue
+            located, mass = hit
+            scales, at = located.row.scales
+            figure = re.search(r"\d[\d, ]*(?:\.\d+)?|\.\d+", located.raw)
+            unit = None if name in record.unit_missing else fuel_units.canonical_unit(mass.unit) or mass.unit
+            own, loose = scales.of(at, located.cells[0], [located.label_cell], None,
+                                      re.sub(r"[, ]", "", figure.group(0)) if figure else None, unit)
+            factor = scale_marks.settle(own, loose, unit)
+            if factor == 1:
+                continue
+            if factor is None or "quantity_times_package_size" in record.flags.get(name, []):
+                record.flags.setdefault(name, []).append(bill_notes.UNIT_AMBIGUOUS_FLAG)
+                continue
+            value = Decimal(repr(mass.value)) * factor
+            setattr(record, name, (located, replace(mass, value=float(value), raw=f"{value.normalize():f} {mass.unit}")))
 
     def _letterhead_name(self, rows: Sequence[Row]) -> Located | None:
         """The letterhead, joined with a short second line that completes the name

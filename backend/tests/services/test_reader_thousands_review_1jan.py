@@ -149,8 +149,11 @@ def test_a_multiplied_month_table_is_not_called_unread(tmp_path: Path, suffix: s
     got = [(float(i["normalized_value"]), "period_rows_not_read" in (i.get("validation_flags") or []))
            for i in result["extraction_result"]["items"]
            if i["field_name"] == "activity_quantity" and i["normalized_value"] is not None]
-    # a CSV file and a PDF are read with no unit here (flagged unit_missing): the figure is in therms, not MMBtu
-    assert got == ([(125000, False), (90000, False)] if suffix == "xlsx" else [(1250000, False), (900000, False)])
+    # a CSV file and a PDF are read with no unit here (flagged unit_missing): the printed figure waits for a person
+    assert got == ([(125000, False), (90000, False)] if suffix == "xlsx" else [(1250, False), (900, False)])
+    held = ["unit_ambiguous" in (i.get("validation_flags") or []) for i in result["extraction_result"]["items"]
+            if i["field_name"] == "activity_quantity" and i["normalized_value"] is not None]
+    assert held == [suffix != "xlsx"] * 2
 
 
 @pytest.mark.parametrize("suffix", FORMATS)

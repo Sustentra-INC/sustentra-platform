@@ -92,8 +92,6 @@ QUANTITY_LABELS: tuple[tuple[str, ...], ...] = (tuple(label for group in COMMODI
                                                 + GENERIC_LABELS,)
 # Lines that are not energy consumed: demand (per hour) and condensate returned or credited.
 _NOT_CONSUMPTION_RE = re.compile(r"(/\s*h(?:r|our)?\b|per\s+hour|\bdemand\b|condensate|\breturn(?:ed)?\b|\bcredit\b)")
-# "(1000 lbs)" as a column header means thousands of pounds of steam.
-_THOUSAND_LB_RE = re.compile(r"1,?000\s*(?:lbs?|pounds)")
 
 
 def detect_thermal(text: str) -> tuple[str, str] | None:
@@ -302,8 +300,6 @@ class ThermalExtractor(ElectricityExtractor):
         return fuel_units.find_unit(text, thermal=True)
 
     def _canonical_unit(self, text: str | None) -> str | None:
-        if text is not None and _THOUSAND_LB_RE.fullmatch(" ".join(str(text).strip(" ()").lower().split())):
-            return "klb"  # a "(1000 lbs)" header
         return fuel_units.canonical_unit(text, thermal=True)
 
     def _record_unit(self, record: UsageRecord, unit_hint: Located | None) -> str | None:
@@ -566,7 +562,7 @@ class ThermalExtractor(ElectricityExtractor):
         gas bill for a "Steam Boiler House" is the company's own fuel (Scope 1); an electric
         bill with a hot water tip is electricity."""
 
-        rows = self._rows(parser_output)
+        rows = self._reading_rows(parser_output)
         found = next((detect_thermal(c.text) for r in rows for c in r.cells if detect_thermal(c.text)), None)
         if found is None or _names_fuel(rows) or _names_electricity(rows):
             return False
@@ -587,7 +583,7 @@ class ThermalExtractor(ElectricityExtractor):
         * the product is named on a quantity line being read, not only in a rate class, a plant or a note;
         * a thermal quantity is read from it."""
 
-        rows = self._rows(parser_output)
+        rows = self._reading_rows(parser_output)
         if _names_fuel(rows) or _names_electricity(rows):
             return False
         stationary = StationaryCombustionExtractor()
@@ -603,7 +599,7 @@ class ThermalExtractor(ElectricityExtractor):
         """No gas evidence and no heat-unit line of anything but the product (see ``confirms_held_steam``), for a bill
         the content check already confirms: a steam bill that also carries a gas line is held, not read as steam."""
 
-        return self._only_thermal(self._rows(parser_output)) is not None
+        return self._only_thermal(self._reading_rows(parser_output)) is not None
 
     def _only_thermal(self, rows: Sequence[Row]) -> bool | None:
         """None when the document carries gas evidence or a heat-unit line that is not the product's; else whether a

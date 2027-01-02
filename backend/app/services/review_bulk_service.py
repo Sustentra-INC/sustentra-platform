@@ -52,6 +52,7 @@ FLAGGED = "flagged"
 # never lifted by include_flagged: another sheet may repeat the value (possible_double_count), or the document's type is
 # in dispute until a person confirms it (type_unconfirmed, DB-5: only POST .../type-confirmation clears it)
 NEVER_BULK_FLAGS = frozenset({"possible_double_count", "type_unconfirmed", "two_quantities",
+                              "unit_ambiguous",  # the figure may be in thousands or millions of its unit, or in another unit
                               AI_RULES_CONTRADICT, AI_QUOTE_NOT_FOUND, AI_DID_NOT_READ})  # two_quantities: E7, which of a bill's two quantities counts is a person's (or the company unit's) call
 # B-11: a fuel type that names another fuel than the single-fuel line its record sits on is left for a person (it is
 # not an item flag: the line decides, so ``plan_accept_all`` is given ``fuel_differs``); never lifted by include_flagged
