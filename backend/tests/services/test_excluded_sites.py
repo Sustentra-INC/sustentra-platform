@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from backend.app.services import consolidation_basis, facility_list, facility_tables, facility_undo
-from backend.tests.services.test_engagement_recalculation_service import FakeStore, _elec, _engagement, _own, _service
+from backend.tests.services.test_engagement_recalculation_service import FakeStore, _elec, _engagement, _gas, _own, _service
 from backend.tests.services.test_facility_tables import grid
 
 OPERATIONAL, FINANCIAL, EQUITY = "Operational Control", "Financial Control", "Equity Share"
@@ -207,3 +207,22 @@ def test_a_row_that_may_be_a_facility_or_speaks_of_one_keeps_everyone_in(line: s
 
 def test_a_tab_that_speaks_of_a_listed_site_keeps_everyone_in() -> None:
     assert left_out({"Sites": TABLE, "Notes": [["Reno is still in use"]]}) == []
+
+
+@pytest.mark.parametrize("sites", [["Reno Depot"], ["Kent Cannery", "Reno Depot"]])
+def test_a_bill_left_out_is_still_listed_on_a_calculation_line(sites: list[str]) -> None:
+    """Counted nowhere is not gone: every bill stays a row of a line, whether others on the line count or none does."""
+
+    store = FakeStore()
+    for i, name in enumerate(sites):
+        store.add_document(f"GAS-{i}", "CT-S1-FUELQTY", [{**_gas(1000), "facility_name": (name, None)}])
+        store.add_document(f"ELEC-{i}", "CT-S2-ELEC", [bill(500, name)])
+        store.add_document(f"STEAM-{i}", "CT-S2-THERMAL", [{
+            "energy_type": ("steam", None), "activity_quantity": (100, "MMBtu"), "activity_unit": ("MMBtu", None),
+            "facility_name": (name, None), "service_period_start": ("2025-01-01", None),
+            "service_period_end": ("2025-12-31", None)}])
+    result = _service(store).recalculate(engagement(excluded=[RENO]), _own)
+    shown = {str(row.get("document_id"))
+             for line in [*result["calculation_lines"], *result["calculation_unplaced"]]
+             for row in (line.get("step1") or {}).get("rows") or []}
+    assert shown == set(store.results)
