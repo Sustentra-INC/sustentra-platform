@@ -19,6 +19,9 @@ No migration, no new route. **Recalculated figures can move on deploy** for reco
 
 - The calculation rules version is raised (`2027-01-01-older-accepts`), so sign-offs made before read "changed since signing" (`stale_parts: ["rules"]`).
 - From now on a signed calculation line also reads as changed when its figure moves, or when the figure cannot be checked. See `comments-and-signoff.md`.
+- A calculation line signed from now on reads as changed only when something that line uses changes (before, any change in the engagement did). Older signatures keep the engagement-wide comparison. Blocks, pages and evidence lines are unchanged.
+- `sign` on a `calc_line` is refused with `503 figure_unavailable` while the recalculation fails or shows no figures, while no GWP set is chosen and the line shows no total, or while the line's own inputs cannot be compared.
+- A line signed from now on also asks again when its company column changes (a workbook read, withdrawn, restored, replaced or marked a duplicate).
 
 ## 2026-12-29: No GWP time horizon is assumed
 

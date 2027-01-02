@@ -247,6 +247,22 @@ def _states(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     return column.by_line(events)
 
 
+async def current_states(db: AsyncSession, engagement: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """``{line key: what its company column is built from}``, the engagement-wide values under their own key."""
+
+    return _states(await current_events(db, engagement))
+
+
+def line_column(states: Mapping[str, dict[str, Any]], line_key: str, trace: Mapping[str, Any] | None = None,
+                tolerance_pct: float = 0.0, levels: Collection[str] = (cv.LINE, cv.ENGAGEMENT)
+                ) -> list[dict[str, Any]]:
+    """THE company column of one line, as the screen is given it: what its sign-off holds too
+    (``line_signoff_basis``). ``trace`` and ``tolerance_pct`` only judge each value against the recomputed one."""
+
+    return shown(column.company_values(states.get(line_key), states.get(cv.ENGAGEMENT_KEY), trace, tolerance_pct,
+                                       levels=levels))
+
+
 async def _facility_names(db: AsyncSession, engagement: dict[str, Any], user: CurrentUser,
                           lines: Sequence[LineRef]) -> list[str] | None:
     """The names on the engagement's facility list, as Methodology review has it: the stored one and, while a list found
@@ -339,14 +355,13 @@ async def get_company_values(
     engagement = await _visible(db, engagement_id, user)
     result = await recalculation_api.traced_recalculation(db, engagement, user)
     tolerance = float(result.get("tolerance_pct") or materiality_tolerance(engagement.get("settings")))
-    states = _states(await current_events(db, engagement))
+    states = await current_states(db, engagement)
     shared = states.get(cv.ENGAGEMENT_KEY)
     lines: dict[str, list[dict[str, Any]]] = {}
     for line in result.get("calculation_lines") or []:
         if line.get("counts_toward") != locator.STATIONARY or not line.get("key"):
             continue
-        lines[str(line["key"])] = shown(column.company_values(states.get(str(line["key"])), shared, line.get("trace"),
-                                                              tolerance, levels=(cv.LINE,)))
+        lines[str(line["key"])] = line_column(states, str(line["key"]), line.get("trace"), tolerance, (cv.LINE,))
     located = (shared or {}).get("located") or {}
     return {"document_id": located.get("document_id"), "located_at": located.get("located_at"), "lines": lines,
             "inventory_workbooks": await run_in_threadpool(
@@ -360,8 +375,7 @@ async def with_company_values(db: AsyncSession, engagement: dict[str, Any], line
     """The trace with ``company_values`` (the line's, then the engagement-wide ones) and the company side of its boxes
     filled from them (``panel.fill``). Display only."""
 
-    states = _states(await current_events(db, engagement))
-    values = shown(column.company_values(states.get(line_key), states.get(cv.ENGAGEMENT_KEY), trace, tolerance_pct))
+    values = line_column(await current_states(db, engagement), line_key, trace, tolerance_pct)
     panel.pair_records(trace, values)
     return {**panel.fill(trace, values), "company_values": values}
 
