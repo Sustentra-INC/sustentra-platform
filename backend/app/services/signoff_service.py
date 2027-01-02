@@ -830,7 +830,7 @@ async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUs
             figures = line_figures(run)
             # the run shows no figures, or no GWP set is chosen and this line shows no total: a signature now would
             # hold none to compare later
-            if figures is None or (not run.get("gwp_set") and not figures.get(key)):
+            if figures is None or ("gwp_set" in run and not run["gwp_set"] and not figures.get(key)):
                 raise SignoffError(503, "figure_unavailable")
             compared = _for_line(now, inputs, figures, key)
             if LINE_SCOPE not in compared:
