@@ -72,11 +72,11 @@ class Words:
         renamed = lambda: join(f"{name('old_label')} → {name('new_label')}")  # noqa: E731
         files = lambda: plural(_int(meta.get("file_count")) or 0, "file") if _int(meta.get("file_count")) else None  # noqa: E731
 
-        if export and row.get("part_of"):  # a take-back an Accept or its Undo wrote: named after that action
-            whole = {"document_record_accepted": "Accepted the record",
-                     "document_record_accept_undone": "Undid the Accept of the record",
-                     "review_values_bulk_accepted": "Accepted values"}[str(row["part_of"])]
-            return whole, join(document, field)
+        # a value an Accept wrote: its actor accepted it. Who edited or typed it is another event, or not known.
+        if export and row.get("part_of") in ("document_record_accepted", "review_values_bulk_accepted") \
+                and event in ("review_value_accepted", "review_value_edited", "review_value_added"):
+            corrected = event == "review_value_edited" or (event == "review_value_added" and str(meta.get("phase")) == "1")
+            return "Accepted 1 value", join(document, field, change, "1 after an edit" if corrected else None)
 
         match event:
             case "engagement_created":
@@ -111,15 +111,23 @@ class Words:
             case "document_partial_accepted":
                 return "Accepted 1 document as read", join(document, f"{log.AI} read it only in part")
             case "document_record_accepted":
-                values = [m for m in members if m["event_type"] in ("review_value_accepted", "review_value_edited")]
+                values = [m for m in members if m["event_type"] in (
+                    "review_value_accepted", "review_value_edited", "review_value_added")]
                 if export or not values:
                     return "Accepted the record", document or ""
-                edited = sum(m["event_type"] == "review_value_edited" for m in values)
+                edited = sum(m["event_type"] == "review_value_edited" or (
+                    m["event_type"] == "review_value_added" and str(m["metadata"].get("phase")) == "1") for m in values)
                 counted = sum(_int(m["metadata"].get("count")) or 0 for m in members
                               if m["event_type"] == "review_values_counted_in_total")
                 return f"Accepted {plural(len(values), 'value')}", join(
                     document, f"{edited:,} after an edit" if edited else None,
                     f"{plural(counted, 'record')} counted in the document's total" if counted else None)
+            case log.VALUES_EDITED:
+                names = [log.humanize(k) for k in meta.get("field_names") or [] if isinstance(k, str)]
+                if len(names) == 1:
+                    return f"Edited {names[0]}", document or ""
+                what = plural(len(names), "value") if names else "values"
+                return f"Edited {what}", join(document, _listed(names))
             case "document_record_accept_undone":
                 return "Undid the Accept of the record", document or ""
             case "review_values_bulk_accepted":
@@ -166,6 +174,8 @@ class Words:
                 return f"Undid the Accept of {count}", box
             case "methodology_prefill":
                 if meta.get("outcome") not in (None, "ok"):
+                    if not automatic:
+                        return f"Asked {log.AI} to suggest methodology answers", "Could not finish its methodology suggestions"
                     return "Could not finish its methodology suggestions", ""
                 made = _int(meta.get("suggested"))
                 read = _int(meta.get("documents"))
@@ -185,9 +195,14 @@ class Words:
                 detail = plural(read, "document") if read else ""
                 if meta.get("outcome") == "dismissed":
                     return "Dismissed calculation line suggestions", detail
+                made = _int(meta.get("levels"))
+                if not automatic:  # a person asked: they did not suggest anything
+                    asked = f"Asked {log.AI} to suggest calculation lines"
+                    if meta.get("outcome") not in (None, "ok"):
+                        return asked, join("Could not finish calculation line suggestions", detail)
+                    return asked, join(plural(made, "calculation line") if made is not None else None, detail)
                 if meta.get("outcome") not in (None, "ok"):
                     return "Could not finish calculation line suggestions", detail
-                made = _int(meta.get("levels"))
                 return f"Suggested {plural(made, 'calculation line')}" if made is not None else \
                     "Suggested calculation lines", detail
             case "calc_line_decision" | "company_value_decision":
