@@ -749,7 +749,7 @@ def _sum(ref: str, name: str, evidence: Evidence, records: Records) -> Said:
         sound = len(parts) == 1 and parts[0].endswith(" accepted") and not records.documents[refs[0]].rejected
         if of.count == 1:
             text = (f"The accepted {_noun(of, 1)}{comma} gives {parts[0].removesuffix(' accepted')}." if sound and state in (None, "accepted") else
-                    f"The {_those(of, 1)}{comma} gives {joined(parts)}.")
+                    f"The {_noun(of, 1) if state == 'accepted' else _those(of, 1)}{comma} gives {joined(parts)}.")
         else:
             share = ("both" if of.count == 2 else f"all {of.count}") if len(refs) == of.count else f"{len(refs)} of {of.count}"
             text = f"{joined(parts)}, from {share} {_those(of, 2)}."
@@ -828,11 +828,11 @@ def _extreme(high: bool) -> Callable[[str, str, Evidence, Records], Said]:
             names[file] = f"{names[file]}; {about}" if file in names else about
         apart = [(records.documents[r].name, why) for r, why in of.unknown]
         first = could_change([*(x for x in apart if x[0] not in names), *names.items(), *(x for x in part if x[0] not in names)])
-        asked = _flags(refs, of, records, None if not high else frozenset(top))
-        rest = [n for n in _flags(refs, of, records) if n not in asked]
+        flags = _flags(refs, of, records)
+        asked = flags if not high or _flags(refs, of, records, frozenset(top)) else []
         waits = [r for k in top for r, v in held[k] if not v.accepted]
         notes = [*([Note("Not accepted yet", tuple((records.documents[r].name, "", "") for r in dict.fromkeys(waits)))] if waits else []),
-                 *_left_out([x for x in left if x not in doubt], unit, records), *rest, *(n for n in _added_with(fit, unit, of, records) if n.head == "Converted"),
+                 *_left_out([x for x in left if x not in doubt], unit, records), *(flags if not asked else []), *(n for n in _added_with(fit, unit, of, records) if n.head == "Converted"),
                  *(n for n in _against_used(refs, of, records, True) if n.head not in _EARLIER.values()), *_without(of, used, left, records)]
         lines = [x for x in (*(str(n) for n in asked), first) if x]
         return _of_list(of, records, "\n".join([*lines, text]), [ref, *dict.fromkeys(r for k in top for r, _ in held[k])], notes, first=True)
