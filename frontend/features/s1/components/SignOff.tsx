@@ -3,7 +3,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { formatStampTime } from "../document-panel/stamp";
-import { currentOf, signaturesOf, signoffCode, signoffKey, signoffMessage, type ShownPage, type Signature, type SignoffState, type SignoffTarget } from "../api/signoffs";
+import { currentOf, signaturesOf, signoffCode, noAnswer, signoffKey, signoffMessage, type ShownPage, type Signature, type SignoffState, type SignoffTarget } from "../api/signoffs";
 import { formatSavedAt } from "../utils/formatSavedAt";
 import { IconCheck, IconClose } from "./icons";
 import { StateIndicator } from "./StateIndicator";
@@ -95,6 +95,8 @@ export function SignOffControl({
   const [confirming, setConfirming] = useState<"cancel" | "again" | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  // The problem is a sign-off that may have been saved all the same: its answer was lost.
+  const [unsure, setUnsure] = useState(false);
   const box = useRef<HTMLSpanElement>(null);
   // Where focus goes once the control has changed: the pill after signing, Review after a cancel.
   const focusNext = useRef<string | null>(null);
@@ -107,9 +109,14 @@ export function SignOffControl({
   const state = ctx.states.get(signoffKey(target)) ?? null;
   const signatures = signaturesOf(state);
   const mine = signatures.find((s) => s.mine) ?? null;
+  // Read again, it is signed: it was saved.
+  if (unsure && signatures.some((s) => !s.stale && (s.mine || line))) {
+    setUnsure(false);
+    setProblem(null);
+  }
 
   /** What every refusal does: say it, and follow the code (current state, re-read, read-only, back to the list). */
-  const refused = (error: unknown) => {
+  const refused = (error: unknown, action: "sign" | "cancel") => {
     const code = signoffCode(error);
     if (code === "already_signed") {
       const current = currentOf(error);
@@ -124,10 +131,12 @@ export function SignOffControl({
     }
     followSignoffRefusal(ctx, error);
     setProblem(signoffMessage(error));
+    setUnsure(action === "sign" && noAnswer(error));
   };
   const run = async (action: "sign" | "cancel", focus: string) => {
     setBusy(true);
     setProblem(null);
+    setUnsure(false);
     setConfirming(null);
     try {
       const shown = action === "sign" && prepare ? await prepare() : undefined;
@@ -136,7 +145,7 @@ export function SignOffControl({
       ctx.onState(await (shown ? ctx.post(target, action, undefined, shown) : ctx.post(target, action)));
       focusNext.current = focus;
     } catch (error) {
-      refused(error);
+      refused(error, action);
       onRefusal?.(error);
     } finally {
       setBusy(false);

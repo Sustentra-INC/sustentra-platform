@@ -3026,6 +3026,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             canWrite={(dataMode !== "backend" || user?.role === "org_admin" || user?.role === "org_member") && !engagementArchived}
             onError={handleSessionEnded}
             onGuard={setScreenGuard}
+            findingsUnread={!workpaper.loaded}
             onChangedElsewhere={() => {
               setReadAgain((n) => n + 1);
               workpaper.reloadFindings();

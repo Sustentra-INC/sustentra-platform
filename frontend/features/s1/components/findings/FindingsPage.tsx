@@ -8,7 +8,7 @@ import { getEvidenceTree, type EvidenceTree } from "../../api/evidenceTree";
 import { getFindingsFields, getReviewBasis, getReviewTrail, type FieldId, type TrailPage } from "../../api/findingsPage";
 import { getRecalculation, type Recalculation } from "../../api/recalculation";
 import { userFacingApiError } from "../../api/s1Backend";
-import { signoffCode, type ShownPage, type SignoffState } from "../../api/signoffs";
+import { noAnswer, signoffCode, type ShownPage, type SignoffState } from "../../api/signoffs";
 import { shownDataScope } from "../../constants/dataScope";
 import { UnsavedDialog, type LeaveGuard } from "../../document-panel/leave";
 import type { EngagementConfig } from "../../types";
@@ -32,7 +32,13 @@ import { DetailTable, SummaryTable } from "./VerificationSummary";
  * found on Verification, what the verifier writes, and who accepted and reviewed each page.
  */
 
-type Read<T> = { key: string; data?: T; error?: string };
+type Read<T> = {
+  key: string;
+  data?: T;
+  error?: string;
+  /** The last read failed: `data` is from the one before. */
+  old?: boolean;
+};
 
 /** One read of the page's own; its failure stays its own. */
 function useRead<T>(key: string, read: () => Promise<T>, onError: (error: unknown) => boolean, again: unknown) {
@@ -52,7 +58,7 @@ function useRead<T>(key: string, read: () => Promise<T>, onError: (error: unknow
       .catch((error: unknown) => {
         if (!live || latest.current.onError(error)) return;
         // What was read before stays on the screen; only a first read that fails shows an error.
-        setState((now) => (now.key === key && now.data !== undefined ? now : { key, error: userFacingApiError(error) }));
+        setState((now) => (now.key === key && now.data !== undefined ? { ...now, old: true } : { key, error: userFacingApiError(error) }));
       });
     return () => {
       live = false;
@@ -150,6 +156,7 @@ export function FindingsPage({
   onError,
   onGuard,
   onChangedElsewhere,
+  findingsUnread = false,
 }: {
   engagement: EngagementConfig;
   /** The findings registered on Verification. */
@@ -162,6 +169,8 @@ export function FindingsPage({
   onGuard?: (guard: LeaveGuard | null) => void;
   /** A sign-off was refused because something changed: Engagement setup and the findings are read again. */
   onChangedElsewhere?: () => void;
+  /** `findings` is not what is registered: still being read, or the read failed. */
+  findingsUnread?: boolean;
 }) {
   const engagementId = engagement.engagementId;
   const scope = `${userId ?? ""}|${engagementId}`;
@@ -198,7 +207,8 @@ export function FindingsPage({
       });
       const [result, rows] = await Promise.all([getRecalculation(engagementId), tree]);
       if (result.engagement_id !== engagementId) throw new Error("");
-      return { result, tree: rows, basis };
+      // Without the tree the totals show dashes: an empty basis is refused, and the page is read again.
+      return { result, tree: rows, basis: rows ? basis : "" };
     },
     onError,
     null
@@ -275,11 +285,15 @@ export function FindingsPage({
   ];
   const materiality = (engagement.materialityThreshold ?? DEFAULT_MATERIALITY).replace("%", "");
 
-  /** What the page shows, as a sign-off names it. With no figures drawn, the empty basis is refused. */
+  // Nothing is signed beside a part that could not be read: the typed fields, who accepted which line, the review
+  // trail, the findings. (The figures' own reads are in their basis.)
+  const allRead = fieldsRead.data !== undefined && states !== undefined && !trailRead.old && !findingsUnread;
+
+  /** What the page shows, as a sign-off names it. With no figures drawn or a part unread, the empty basis is refused. */
   const shownNow = (): ShownPage => {
     const [name, engagementName, , regulation, methodology, standard, dataScope, level] = overview.map(([, value]) => value ?? "");
     return {
-      basis: onScreen.current?.basis ?? "",
+      basis: (allRead && onScreen.current?.basis) || "",
       accepted: onScreen.current?.accepted ?? [],
       fields: shownVersions(scope),
       overview: {
@@ -300,11 +314,15 @@ export function FindingsPage({
 
   /** The page changed under the person: it is read again, and what someone else typed is shown beside theirs. */
   const readAgain = async (error: unknown) => {
+    // No answer: what was saved shows once the sign-offs are read again.
+    if (noAnswer(error)) signOffs?.refresh();
     if (signoffCode(error) !== "page_changed") return;
     figuresRead.reread();
     setSaves((n) => n + 1);
     signOffs?.refresh();
     onChangedElsewhere?.();
+    // The typed fields were never on the screen: they are shown as they are, not as somebody's change.
+    if (fieldsRead.data === undefined) return fieldsRead.reread();
     const ids = ((error as ApiError).body as { fields?: FieldId[] }).fields ?? [];
     if (!ids.length) return;
     try {

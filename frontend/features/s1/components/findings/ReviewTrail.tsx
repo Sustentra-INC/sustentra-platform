@@ -3,7 +3,7 @@
 import { useContext, useState } from "react";
 
 import { FINDINGS_PAGE_KEY, type TrailPage, type TrailPageId, type TrailPerson } from "../../api/findingsPage";
-import { signoffCode, signoffMessage, type ShownPage } from "../../api/signoffs";
+import { noAnswer, signoffCode, signoffMessage, type ShownPage } from "../../api/signoffs";
 import { formatStampTime } from "../../document-panel/stamp";
 import { formatSavedAt } from "../../utils/formatSavedAt";
 import { followSignoffRefusal, SignOffContext, SignOffControl } from "../SignOff";
@@ -48,10 +48,18 @@ function Accept({ accepted, canWrite, signing, onChanged }: { accepted: TrailPer
   const ctx = useContext(SignOffContext);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  // The problem is an Accept that may have been saved all the same: its answer was lost.
+  const [unsure, setUnsure] = useState(false);
+  // Read again, the page is accepted: it was saved.
+  if (unsure && accepted && !accepted.stale) {
+    setUnsure(false);
+    setProblem(null);
+  }
   if (!ctx || !canWrite || ctx.readOnly) return null;
   const act = async (action: "sign" | "cancel") => {
     setBusy(true);
     setProblem(null);
+    setUnsure(false);
     try {
       // What is typed and not saved yet is sent first: an Accept covers the page as it is saved.
       const shown = action === "sign" ? await signing.before() : undefined;
@@ -62,6 +70,7 @@ function Accept({ accepted, canWrite, signing, onChanged }: { accepted: TrailPer
       if (!["already_signed", "not_signed"].includes(signoffCode(error) ?? "")) {
         followSignoffRefusal(ctx, error);
         setProblem(signoffMessage(error));
+        setUnsure(action === "sign" && noAnswer(error));
       }
     } finally {
       setBusy(false);
