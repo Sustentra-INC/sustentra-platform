@@ -302,6 +302,7 @@ class RefrigerantServiceExtractor(StationaryCombustionExtractor):
     USES_LAYOUT = False  # a service record's amounts are not a usage table
     SUMS_METERS = False
     PERIOD_ROWS = False  # quarters and months listed one per row are read only for stationary fuel
+    SAYS_UNREAD_USAGE = False  # added and recovered stand side by side
     TWO_COLUMN_CSV = False  # a two-column CSV is read for stationary fuel only
     INLINE_TOTAL_QUANTITY = False  # ... or "TOTAL 1,273.1 THERMS" inside a line of a statement
     ALL_LABELS = _BASE_LABELS + tuple(

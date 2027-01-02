@@ -38,7 +38,7 @@ from backend.app.domain import fuel_units
 from backend.app.services.printed_total import rounding
 from backend.app.services.facility_identifiers import clean_account, same_number
 from backend.app.services import bill_alternate as alternate_bill
-from backend.app.services import bill_notes, printed_values, scale_marks
+from backend.app.services import bill_notes, printed_values, scale_marks, unread_usage
 from backend.app.services.extraction_target_service import DISPLAY_ONLY_FIELDS
 from backend.app.services.document_parts import WORKBOOK_REASON, read_in_part
 from backend.app.services.reviewed_evidence import ADDED_ROW
@@ -1693,10 +1693,11 @@ def record_number(record: "UsageRecord") -> tuple[float, str] | None:
 
 
 def apply_scales(records: Sequence["UsageRecord"], unit_in: Callable[[str | None], str | None],
-                 unit: str | None = None) -> dict[str, float]:
+                 unit: str | None = None, by_note: bool = False) -> dict[str, float]:
     """Settles, once for each record, whether its figure is stated in thousands or millions (``scale_marks.settle``): it is
     multiplied, or kept as printed and held for a person (``unit_ambiguous``). A record whose unit is not known yet is
-    left for later, unless ``unit`` gives it. Returns each multiplied figure as printed."""
+    left for later, unless ``unit`` gives it. ``by_note`` (electricity): a figure under a note that its usage is in
+    thousands is multiplied too, and still held. Returns each multiplied figure as printed."""
 
     printed: dict[str, float] = {}
     for record in records:
@@ -1709,6 +1710,7 @@ def apply_scales(records: Sequence["UsageRecord"], unit_in: Callable[[str | None
             record.unit_raw, record.quantity_header, *(c.raw for c in located if c is not None),
             quantity.label_cell.text if quantity.label_cell else None]) if u is not None), None) or unit or None
         said: set[int | None] = set()
+        noted: set[int | None] = set()
         figures: list[Cell | None] = [c for c in quantity.cells if re.search(r"\d", c.text)]
         for cell in figures or [None]:
             figure = re.search(r"\d[\d, ]*(?:\.\d+)?", quantity.raw if len(figures) < 2 or cell is None else cell.text)
@@ -1716,6 +1718,8 @@ def apply_scales(records: Sequence["UsageRecord"], unit_in: Callable[[str | None
                 at, cell, [quantity.label_cell, *(c for one in located if one is not None for c in one.cells)],
                 record.quantity_header, re.sub(r"[, ]", "", figure.group(0)) if figure else None, named)
             said.add(scale_marks.settle(own, loose, named))
+            if by_note and named is not None:
+                noted.add(scales.factor_by_note(at, own, loose, named))
         if said == {1}:
             record.scaled = named is not None
             continue
@@ -1725,7 +1729,8 @@ def apply_scales(records: Sequence["UsageRecord"], unit_in: Callable[[str | None
         factor = said.pop() if len(said) == 1 else None
         if factor is None:
             record.holds = (*record.holds, bill_notes.UNIT_AMBIGUOUS_FLAG)
-        else:
+            factor = noted.pop() if len(noted) == 1 else None
+        if factor is not None:
             value = Decimal(repr(number[0])) * factor
             raw = f"{value.normalize():f}"
             printed[raw] = number[0]
@@ -2308,6 +2313,7 @@ class StationaryCombustionExtractor:
                     self._note_alternate_quantity(rows, outcome, parser_output, evidence_id, document_id)
                 self._note_bill_ids(rows, outcome)
                 self._note_unplaced_period_rows(rows, outcome)
+                self._note_usage_beside(rows, outcome)
                 self._note_revised_bill(rows, outcome, parser_output, evidence_id, document_id)
             return outcome
         finally:
@@ -6790,6 +6796,29 @@ class StationaryCombustionExtractor:
             records[0].total_check = (f"The {len(records)} periods add up to {added:,.0f}, but the document's own "
                                       f"total is {stated:,.0f}. Check the rows against the document.")
         return records
+
+    SAYS_UNREAD_USAGE = True
+
+    def _note_usage_beside(self, rows: Sequence[Row], outcome: ExtractionOutcome) -> None:
+        """Flags every quantity when the document prints more of the same use beside it that was not read: the other part
+        of an on-peak and off-peak row, another site's column, a second table with the same columns (``unread_usage``)."""
+
+        quantities = [c for c in outcome.candidates if c.get("field_name") == "activity_quantity" and c.get("raw_value") is not None]
+        if not self.SAYS_UNREAD_USAGE or not quantities or any(self.PERIOD_ROWS_FLAG in c["validation_flags"] for c in quantities):
+            return
+        read: list[float] = []
+        for candidate in quantities:
+            raw = str(candidate["raw_value"])
+            read += [self._printed_figures[raw]] if raw in self._printed_figures else []
+            read += [float(f.replace(",", "")) for f in re.findall(r"(?<![\d.])(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?", raw)]
+        missing = unread_usage.unread(rows, read, self._find_unit, _not_usage_header, self._assign_columns)
+        if not missing:
+            return
+        outcome.notes.append(
+            f"{len(missing)} of {len(quantities) + len(missing)} period rows were not read as records: {', '.join(missing[:20])}. "
+            "Check them against the document before accepting.")
+        for candidate in quantities:
+            candidate["validation_flags"].append(self.PERIOD_ROWS_FLAG)
 
     def _note_unplaced_period_rows(self, rows: Sequence[Row], outcome: ExtractionOutcome) -> None:
         """Never lose a period silently: when the document lists quarters or months and some of them did not become a
