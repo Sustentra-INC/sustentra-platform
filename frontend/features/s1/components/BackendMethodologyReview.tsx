@@ -2,7 +2,7 @@
 
 import type { MethodologyLogEntry } from "../utils/engagementActivity";
 import { ProvenanceLabel, type ProvenanceAction } from "./ProvenanceLabel";
-import { signerInitials } from "../document-panel/stamp";
+import { formatStampTime, signerInitials } from "../document-panel/stamp";
 import { createContext, Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { ChevronDown, ChevronRight } from "lucide-react";
@@ -22,6 +22,7 @@ import {
   getMethodologyReview,
   acceptFacilityShares,
   type AcceptedFacilities,
+  type FacilityShares,
   autoReadActive,
   rejectField,
   revealField,
@@ -30,6 +31,7 @@ import {
   revertField,
   resolveField,
   openIssue,
+  isEntityRow,
   ISSUE_WORD,
   explanationOf,
   sourceLocation,
@@ -647,6 +649,44 @@ export function sourceTarget(suggestion: MethodologySuggestion, fieldId: string)
   return hit ? { documentId: hit.documentId, fileName: hit.fileName, place: sourceLocation(hit.ref), at: { fieldId, entry: hit.entry, page: pageOf(hit.ref) } } : null;
 }
 
+/**
+ * Who accepted a box, and when (PRO-172): the latest Accept among its lines, or the facility list's where that is later.
+ * A line says it in `decision.accepted`; its `by` and `at` are never read for this (a Revert moves them). Null wherever
+ * the latest Accept is not certain: no person kept for it, or a line with none that was changed after it.
+ */
+export function boxAcceptance(records: (MethodologyRecord | undefined)[], shares?: FacilityShares): { by: { name: string; login: string }; at: string } | null {
+  const time = (at?: string) => Date.parse(at ?? "") || 0;
+  let latest: { by?: { name: string; login: string }; at: string } | undefined;
+  /** The latest change to an accepted line that keeps no Accept: it was accepted some time up to then. */
+  let unsure = 0;
+  for (const record of records) {
+    if (!record || isEntityRow(record.fieldId)) continue; // PRO-4: no screen draws one
+    const decision = record.decision;
+    if (decision?.status !== "accepted") continue;
+    const kept = decision.accepted;
+    if (!kept?.by?.name || !time(kept.at)) unsure = Math.max(unsure, time(decision.at) || Infinity);
+    else if (!latest || time(kept.at) > time(latest.at)) latest = kept;
+  }
+  const list = shares?.state === "accepted" ? shares : undefined;
+  if (list?.acceptedAt && time(list.acceptedAt) > time(latest?.at)) latest = { by: list.acceptedBy, at: list.acceptedAt };
+  return latest?.by && unsure <= time(latest.at) ? { by: latest.by, at: latest.at } : null;
+}
+
+/**
+ * Who made a line's standing decision, and when, as the screen says it. An accepted line says its Accept: a Revert moves
+ * the decision's `by` and `at` to whoever reverted, so where no Accept was kept and a Revert came last, nobody is named.
+ */
+export function decidedOn(record: MethodologyRecord): { by?: { name: string; login: string }; at?: string } {
+  const decision = record.decision;
+  if (!decision) return {};
+  if (decision.status === "accepted") {
+    if (decision.accepted) return decision.accepted;
+    const moves = record.history.filter((e) => ["accept", "edit", "reject", "revert"].includes(e.action));
+    if (moves[moves.length - 1]?.action === "revert") return {};
+  }
+  return { by: decision.by, at: decision.at };
+}
+
 /** Engagement setup's team, for the initials beside a decision. */
 export const SignerTeamContext = createContext<NonNullable<EngagementConfig["engagementTeam"]>>([]);
 
@@ -761,7 +801,8 @@ export function FieldRow({
       setReason("");
     }
   };
-  const decidedTip = decision && status !== "pending" ? `${statusWord(status)} by ${decision.by ? (fullName(decision.by.name) ?? signedBy(decision.by)) : "a reviewer"} · ${when(decision.at)}` : undefined;
+  const said = decidedOn(record);
+  const decidedTip = decision && status !== "pending" ? `${statusWord(status)} by ${said.by ? (fullName(said.by.name) ?? signedBy(said.by)) : "a reviewer"}${said.at ? ` · ${when(said.at)}` : ""}` : undefined;
   const where = suggestion ? sourceTarget(suggestion, def.fieldId) : null;
   // A person's edit shows as a small marker in the row's corner, not as a badge or a "Corrected by" line.
   // It stays after the edit is accepted (the server keeps `decision.edited`).
@@ -887,9 +928,9 @@ export function FieldRow({
         <ProvenanceLabel
           source="human"
           action={status === "edited" ? "corrected" : status === "rejected" ? "rejected" : "accepted"}
-          by={decision.by ? signedBy(decision.by) : undefined}
-          byName={decision.by?.name}
-          at={decision.at}
+          by={said.by ? signedBy(said.by) : undefined}
+          byName={said.by?.name}
+          at={said.at}
         />
       )
     ) : suggestion ? (
@@ -1419,6 +1460,8 @@ export function BackendMethodologyReview({
     }
   }
 
+  const signedBy = useSignedBy();
+
   useEffect(() => {
     if (!autoActive) return;
     const timer = setInterval(() => void load(true), AUTO_READ_POLL_MS);
@@ -1662,6 +1705,8 @@ export function BackendMethodologyReview({
           return t ? [{ def: d, ...t }] : [];
         });
         const open = !folded.has(box.box);
+        // PRO-172: who accepted the box and when.
+        const stamp = accepted ? boxAcceptance(defs.map((d) => records.get(d.fieldId)), box.box === "boundary" ? data.facilityShares : undefined) : null;
         return (
           <Fragment key={box.box}>
           {newSection ? <h2 className="s1-mb-section">{section}</h2> : null}
@@ -1685,21 +1730,13 @@ export function BackendMethodologyReview({
                   {box.label}
                 </button>
               </h2>
-            </div>
-            {result?.message ? (
-              <p className="s1-mb-notice s1-mb-boxnotice" role="alert">
-                {result.message}
-              </p>
-            ) : null}
-            {historyOpen ? <BoxHistory engagementId={engagementId} box={box} refreshKey={data} /> : null}
-            {open ? (
-              <div className="s1-mr-card__body">
-                {renderBody(box.box, defs, skipped)}
-              </div>
-            ) : null}
-            {/* The sheet's "buttons below": a box's actions sit under its lines. */}
-            <div className="s1-mb-boxfoot">
+              {/* PRO-171: the box's actions sit at its top, beside its title. */}
               <span className="s1-mr-actions s1-mb-boxactions">
+                {stamp ? (
+                  <span className="s1-dp-stamp">
+                    Accepted by <Initials name={stamp.by.name}>{signedBy(stamp.by)}</Initials> · {formatStampTime(stamp.at)}
+                  </span>
+                ) : null}
                 {sources.length === 1 ? (
                   <button type="button" className="s1-button s1-button--compact" aria-label={`Source: ${box.label}`} title={`${sources[0].fileName}, ${sources[0].place}`} onClick={() => onOpenDocument(sources[0].documentId, sources[0].at)}>
                     Source
@@ -1741,6 +1778,17 @@ export function BackendMethodologyReview({
                 </button>
               </span>
             </div>
+            {result?.message ? (
+              <p className="s1-mb-notice s1-mb-boxnotice" role="alert">
+                {result.message}
+              </p>
+            ) : null}
+            {historyOpen ? <BoxHistory engagementId={engagementId} box={box} refreshKey={data} /> : null}
+            {open ? (
+              <div className="s1-mr-card__body">
+                {renderBody(box.box, defs, skipped)}
+              </div>
+            ) : null}
           </section>
           </Fragment>
         );

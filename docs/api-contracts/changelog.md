@@ -8,6 +8,10 @@ No migration, no new route, and no change to the request, the response or any se
 - Counts, "all", "the only one" and "none" come from a new read-only lookup, `list_records`. It can appear in `tools_used`.
 - A question the records answer only in part is answered with what is known and what is missing, instead of `no_data`.
 
+## The facility list's Accept says who by name (PRO-172, 30 Dec 2026)
+
+No migration, no new route. **No number changes.** `facility_shares` of an accepted list also has `accepted_by_name` and `accepted_by_login`, kept in `settings.facilityShares` by the Accept from now on. An older Accept has neither key. An accepted Methodology decision also has `accepted: {by, at}`, which a Revert restores; `by` and `at` are unchanged. For an older decision the read fills it from the history where that is certain. The export's Method sheet ("Decided by", "Decided at") gives an accepted answer its accepter, as the page does, and leaves both empty where none was kept and a Revert came last. See [methodology-review.md](methodology-review.md).
+
 ## 2027-01-01: Older accepts, late fuels and signed figures
 
 No migration, no new route. **Recalculated figures can move on deploy** for records accepted in the older form with a typed facility or address, and for lines saved before another fuel joined them.

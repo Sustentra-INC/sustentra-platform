@@ -202,6 +202,7 @@ def _before_accept(record: Mapping[str, Any]) -> dict[str, Any]:
 
     out = copy.deepcopy(dict(record))
     decision = out["decision"]
+    decision.pop("accepted", None)  # it is not accepted any more
     if decision.get("edited"):  # an edited value was accepted: it is edited and waiting again
         earlier = out.get("value_history") or []
         if earlier and earlier[-1].get("status") == review_field.EDITED:
