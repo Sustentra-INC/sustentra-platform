@@ -2044,6 +2044,12 @@ function CloseRequestDialog({
   );
 }
 
+/** "Dana", "Dana and Sam", "Dana, Sam and Lee". */
+function firstNames(names: string[]): string {
+  const first = names.map((n) => n.split(" ")[0]);
+  return first.length < 2 ? (first[0] ?? "") : `${first.slice(0, -1).join(", ")} and ${first[first.length - 1]}`;
+}
+
 function WithdrawBox({
   pending,
   onCancel,
@@ -2126,7 +2132,7 @@ function SendPanel({
   const [subject, setSubject] = useState(`${engagement.clientName}: ${emissions} verification`);
   const message = (names: string[]) =>
     assembleMessage(
-      `Hi ${names.length ? names.map((n) => n.split(" ")[0]).join(", ") : "there"},\n\nThanks for the materials so far. To finish verifying ${engagement.clientName}'s ${emissions}, could you help with the items below?`,
+      `Hi ${firstNames(names) || "there"},\n\nThanks for the materials so far. To finish verifying ${engagement.clientName}'s ${emissions}, could you help with the items below?`,
       `Send these whenever you can, and tell me if anything's unclear.\n\nBest,\n${verifierName}`,
       built
     );
@@ -2449,7 +2455,7 @@ function RequestThreadPanel({
   };
   const notSent = ask.state === "not_yet_sent";
   // Who the request last went to; before that, or on an older one, the engagement's contact.
-  const sentTo = (ask.sentTo ?? []).map((c) => c.name.split(" ")[0]).join(", ");
+  const sentTo = firstNames((ask.sentTo ?? []).map((c) => c.name));
   const firstName = sentTo || (engagement.clientContact?.name ?? "").split(" ")[0] || "the client";
 
   return (

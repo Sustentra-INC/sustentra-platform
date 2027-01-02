@@ -271,6 +271,10 @@ describe("sending what is not yet sent", () => {
     fireEvent.click(within(panel).getByRole("checkbox", { name: /Sam Okafor/ }));
     expect(panel).toHaveTextContent("Send 1 request to Sam Okafor");
     expect(message()).toMatch(/^Hi Sam,/);
+    const dana = within(panel).getByRole("checkbox", { name: /Dana Whitlow/ });
+    fireEvent.click(dana);
+    expect(message()).toMatch(/^Hi Dana and Sam,/);
+    fireEvent.click(dana);
     fireEvent.change(within(panel).getByLabelText("Message"), { target: { value: "My own words" } });
     fireEvent.click(within(panel).getByRole("checkbox", { name: /Dana Whitlow/ }));
     expect(message()).toBe("My own words");
